@@ -25,6 +25,7 @@ namespace WinCap
             pnlTitle = new Panel();
             lblLogo = new Label();
             lblTitle = new Label();
+            lblUpdateAvailable = new Label();
             segMode = new SegmentedControl();
             btnSettings = new Button();
             btnMore = new Button();
@@ -81,6 +82,7 @@ namespace WinCap
             pnlTitle.BackColor = Theme.Header;
             pnlTitle.Controls.Add(lblLogo);
             pnlTitle.Controls.Add(lblTitle);
+            pnlTitle.Controls.Add(lblUpdateAvailable);
             pnlTitle.Controls.Add(segMode);
             pnlTitle.Controls.Add(btnSettings);
             pnlTitle.Controls.Add(btnMore);
@@ -111,6 +113,14 @@ namespace WinCap
             lblTitle.Name = "lblTitle";
             lblTitle.Text = "WinCap";
             lblTitle.MouseDown += TitleBar_MouseDown;
+            lblUpdateAvailable.AutoEllipsis = true;
+            lblUpdateAvailable.ForeColor = Theme.Accent;
+            lblUpdateAvailable.Location = new Point(304, 8);
+            lblUpdateAvailable.Name = "lblUpdateAvailable";
+            lblUpdateAvailable.Size = new Size(172, 28);
+            lblUpdateAvailable.TextAlign = ContentAlignment.MiddleLeft;
+            lblUpdateAvailable.Visible = false;
+            lblUpdateAvailable.MouseDown += TitleBar_MouseDown;
             //
             // segMode
             //
@@ -497,6 +507,7 @@ namespace WinCap
         private Panel pnlTitle;
         private Label lblLogo;
         private Label lblTitle;
+        private Label lblUpdateAvailable;
         private SegmentedControl segMode;
         private Button btnSettings;
         private Button btnMore;

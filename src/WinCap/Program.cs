@@ -1,3 +1,4 @@
+using WinCap.Native;
 using WinCap.Updates;
 
 namespace WinCap;
@@ -24,7 +25,10 @@ internal static class Program
         }
         if (!owned)
         {
-            MessageBox.Show("WinCap is already running.", "WinCap", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            // Already running: bring that window to the front instead of starting again.
+            // This process was just started by the user, so it may hand the foreground on.
+            NativeMethods.AllowSetForegroundWindow(NativeMethods.ASFW_ANY);
+            NativeMethods.PostMessage(NativeMethods.HWND_BROADCAST, NativeMethods.WM_WINCAP_SHOW, IntPtr.Zero, IntPtr.Zero);
             return;
         }
 

@@ -88,7 +88,24 @@ public partial class MainForm : Form
             _ = RunCaptureAsync(repeatLast: true);
             return;
         }
+        if (m.Msg == NativeMethods.WM_WINCAP_SHOW && NativeMethods.WM_WINCAP_SHOW != 0)
+        {
+            BringToForeground();
+            return;
+        }
         base.WndProc(ref m);
+    }
+
+    /// <summary>WinCap was started again: show this instance instead.</summary>
+    private void BringToForeground()
+    {
+        if (_busy) return; // hidden on purpose while capturing
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+
+        // With a modal dialog open (Settings, Hotkey, ...), activate the dialog rather than the form.
+        IntPtr target = NativeMethods.GetLastActivePopup(Handle);
+        NativeMethods.SetForegroundWindow(target != IntPtr.Zero ? target : Handle);
     }
 
     private void TitleBar_MouseDown(object? sender, MouseEventArgs e)
@@ -635,10 +652,61 @@ public partial class MainForm : Form
     // ------------------------------------------------------------------
 
     private bool _checkingUpdate;
+    private readonly CancellationTokenSource _updateLifetime = new();
+    private Task<ReleaseInfo>? _updateRequest;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _ = CheckForUpdatesPeriodicallyAsync(_updateLifetime.Token);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _updateLifetime.Cancel();
+        _updateLifetime.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    private async Task<ReleaseInfo> CheckLatestReleaseAsync(CancellationToken cancellationToken)
+    {
+        if (_updateRequest is not { IsCompleted: false })
+            _updateRequest = GitHubReleases.GetLatestAsync(cancellationToken);
+
+        ReleaseInfo latest = await _updateRequest;
+        cancellationToken.ThrowIfCancellationRequested();
+        bool available = latest.Version > AppVersion.Current;
+        lblUpdateAvailable.Text = available ? $"새 버전 {latest.Version} 사용 가능" : string.Empty;
+        lblUpdateAvailable.Visible = available;
+        return latest;
+    }
+
+    private async Task CheckForUpdatesPeriodicallyAsync(CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromDays(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    await CheckLatestReleaseAsync(cancellationToken);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    Debug.WriteLine($"Background update check failed: {ex.Message}");
+                }
+            } while (await timer.WaitForNextTickAsync(cancellationToken));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
 
     private async void mnuHelpUpdate_Click(object? sender, EventArgs e)
     {
         if (_checkingUpdate) return;
+        CancellationToken cancellationToken = _updateLifetime.Token;
         _checkingUpdate = true;
         mnuHelpUpdate.Enabled = false;
         SetStatus("Checking for updates...");
@@ -647,7 +715,11 @@ public partial class MainForm : Form
             ReleaseInfo latest;
             try
             {
-                latest = await GitHubReleases.GetLatestAsync(CancellationToken.None);
+                latest = await CheckLatestReleaseAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception ex)
             {
@@ -676,7 +748,8 @@ public partial class MainForm : Form
         finally
         {
             _checkingUpdate = false;
-            mnuHelpUpdate.Enabled = true;
+            if (!cancellationToken.IsCancellationRequested)
+                mnuHelpUpdate.Enabled = true;
         }
     }
 
