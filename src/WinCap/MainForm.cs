@@ -38,6 +38,7 @@ public partial class MainForm : Form
         toolTip.SetToolTip(chkTrimMargins,
             "Window mode: exclude the invisible shadow margin that some windows\n" +
             "(e.g. WPF/Electron apps with custom title bars) have around their content.");
+        toolTip.SetToolTip(cmbClipboard, "After a capture, copy the image itself or the path of the saved file");
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
@@ -137,6 +138,7 @@ public partial class MainForm : Form
             segEffects.SelectedIndex = _settings.BorderEnabled ? 1 : 0;
             tglPreview.Checked = _settings.PreviewInEditor;
             tglClipboard.Checked = _settings.CopyToClipboard;
+            cmbClipboard.SelectedIndex = (int)_settings.ClipboardContent;
             tglCursor.Checked = _settings.CaptureCursor;
             tglDelay.Checked = _settings.TimeDelayEnabled;
             mnuViewAlwaysOnTop.Checked = _settings.AlwaysOnTop;
@@ -216,6 +218,57 @@ public partial class MainForm : Form
         if (_loadingUi) return;
         _settings.CopyToClipboard = tglClipboard.Checked;
         _settings.Save();
+    }
+
+    private void cmbClipboard_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi || cmbClipboard.SelectedIndex < 0) return;
+        _settings.ClipboardContent = (ClipboardContent)cmbClipboard.SelectedIndex;
+        _settings.Save();
+    }
+
+    private void cmbClipboard_DrawItem(object? sender, DrawItemEventArgs e)
+    {
+        bool selected = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+        using (var back = new SolidBrush(selected ? Theme.RaisedSelected : Theme.Raised))
+            e.Graphics.FillRectangle(back, e.Bounds);
+        if (e.Index >= 0)
+        {
+            TextRenderer.DrawText(e.Graphics, cmbClipboard.GetItemText(cmbClipboard.Items[e.Index]), cmbClipboard.Font,
+                e.Bounds, cmbClipboard.Enabled ? Theme.Text : Theme.TextDim,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+        e.DrawFocusRectangle();
+    }
+
+    /// <summary>
+    /// Lays out "Copy [combo] to clipboard" from the text widths, at the current DPI:
+    /// the combo fits its longest item, and the row is centered on the toggle.
+    /// </summary>
+    private void LayoutClipboardRow()
+    {
+        int gap = LogicalToDeviceUnits(4);
+        int textWidth = 0;
+        foreach (var item in cmbClipboard.Items)
+            textWidth = Math.Max(textWidth, TextRenderer.MeasureText(cmbClipboard.GetItemText(item), cmbClipboard.Font).Width);
+        int arrow = SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+        cmbClipboard.Width = textWidth + arrow + LogicalToDeviceUnits(10);
+
+        int centerY = tglClipboard.Top + tglClipboard.Height / 2;
+        cmbClipboard.Location = new Point(lblClipboard.Right + gap, centerY - cmbClipboard.Height / 2);
+        lblClipboardSuffix.Location = new Point(cmbClipboard.Right + gap, lblClipboard.Top);
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        LayoutClipboardRow();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        LayoutClipboardRow(); // fonts and the toggle were rescaled
     }
 
     private void tglCursor_CheckedChanged(object? sender, EventArgs e)
@@ -388,8 +441,15 @@ public partial class MainForm : Form
             }
             if (_settings.CopyToClipboard)
             {
-                using Bitmap clipImage = WithBorder(image);
-                notes.Add(TryCopyToClipboard(clipImage) ? "copied to clipboard" : "clipboard copy failed");
+                if (_settings.ClipboardContent == ClipboardContent.FilePath)
+                {
+                    notes.Add(TryCopyTextToClipboard(path) ? "path copied to clipboard" : "clipboard copy failed");
+                }
+                else
+                {
+                    using Bitmap clipImage = WithBorder(image);
+                    notes.Add(TryCopyToClipboard(clipImage) ? "copied to clipboard" : "clipboard copy failed");
+                }
             }
             if (_settings.PreviewInEditor)
             {
@@ -501,6 +561,19 @@ public partial class MainForm : Form
         {
             // copy: true -> data stays on the clipboard after the image is disposed / app exits.
             Clipboard.SetDataObject(new DataObject(DataFormats.Bitmap, image), true, 5, 100);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCopyTextToClipboard(string text)
+    {
+        try
+        {
+            Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 5, 100);
             return true;
         }
         catch

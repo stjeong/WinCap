@@ -11,6 +11,13 @@ public enum CaptureMode
     Fullscreen,
 }
 
+/// <summary>What "Copy ... to clipboard" puts on the clipboard after a capture.</summary>
+public enum ClipboardContent
+{
+    Image,
+    FilePath,
+}
+
 /// <summary>Screen rectangle (virtual-screen pixel coordinates) of the last capture.</summary>
 public sealed record CaptureRect(int X, int Y, int Width, int Height)
 {
@@ -58,6 +65,7 @@ public sealed class AppSettings
     public int BorderThickness { get; set; } = 2;
     public bool PreviewInEditor { get; set; } = true;
     public bool CopyToClipboard { get; set; } = true;
+    public ClipboardContent ClipboardContent { get; set; } = ClipboardContent.Image;
     public bool CaptureCursor { get; set; }
     public bool TimeDelayEnabled { get; set; }
     public int DelaySeconds { get; set; } = 3;
@@ -92,6 +100,7 @@ public sealed class AppSettings
         BorderThickness = d.BorderThickness;
         PreviewInEditor = d.PreviewInEditor;
         CopyToClipboard = d.CopyToClipboard;
+        ClipboardContent = d.ClipboardContent;
         CaptureCursor = d.CaptureCursor;
         TimeDelayEnabled = d.TimeDelayEnabled;
         DelaySeconds = d.DelaySeconds;
@@ -137,6 +146,7 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(EditorPath)) EditorPath = DefaultEditor;
         if (string.IsNullOrWhiteSpace(ImageFormat)) ImageFormat = "PNG";
         if (!Enum.IsDefined(Mode)) Mode = CaptureMode.Region;
+        if (!Enum.IsDefined(ClipboardContent)) ClipboardContent = ClipboardContent.Image;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
         BorderThickness = Math.Clamp(BorderThickness, MinBorder, MaxBorder);
     }

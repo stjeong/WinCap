@@ -58,6 +58,8 @@ namespace WinCap
             tglPreview = new ToggleSwitch();
             lblClipboard = new Label();
             tglClipboard = new ToggleSwitch();
+            cmbClipboard = new ComboBox();
+            lblClipboardSuffix = new Label();
             lblCursor = new Label();
             tglCursor = new ToggleSwitch();
             lblDelay = new Label();
@@ -90,7 +92,7 @@ namespace WinCap
             pnlTitle.Controls.Add(btnClose);
             pnlTitle.Dock = DockStyle.Top;
             pnlTitle.Name = "pnlTitle";
-            pnlTitle.Size = new Size(658, 44);
+            pnlTitle.Size = new Size(718, 44);
             pnlTitle.TabIndex = 0;
             pnlTitle.MouseDown += TitleBar_MouseDown;
             //
@@ -135,27 +137,27 @@ namespace WinCap
             //
             // btnSettings
             //
-            ConfigureTitleButton(btnSettings, "", 482);
+            ConfigureTitleButton(btnSettings, "", 542);
             btnSettings.Name = "btnSettings";
             btnSettings.Click += mnuFileSettings_Click;
             //
             // btnMore
             //
-            ConfigureTitleButton(btnMore, "", 526);
+            ConfigureTitleButton(btnMore, "", 586);
             btnMore.Name = "btnMore";
             btnMore.AccessibleName = "Menu";
             btnMore.Click += btnMore_Click;
             //
             // btnMinimize
             //
-            ConfigureTitleButton(btnMinimize, "", 570);
+            ConfigureTitleButton(btnMinimize, "", 630);
             btnMinimize.Font = new Font(Theme.IconFont, 8F);
             btnMinimize.Name = "btnMinimize";
             btnMinimize.Click += btnMinimize_Click;
             //
             // btnClose
             //
-            ConfigureTitleButton(btnClose, "", 614);
+            ConfigureTitleButton(btnClose, "", 674);
             btnClose.Font = new Font(Theme.IconFont, 8F);
             btnClose.FlatAppearance.MouseOverBackColor = Theme.CloseHover;
             btnClose.Name = "btnClose";
@@ -221,6 +223,8 @@ namespace WinCap
             pnlBody.Controls.Add(tglPreview);
             pnlBody.Controls.Add(lblClipboard);
             pnlBody.Controls.Add(tglClipboard);
+            pnlBody.Controls.Add(cmbClipboard);
+            pnlBody.Controls.Add(lblClipboardSuffix);
             pnlBody.Controls.Add(lblCursor);
             pnlBody.Controls.Add(tglCursor);
             pnlBody.Controls.Add(lblDelay);
@@ -232,7 +236,7 @@ namespace WinCap
             pnlBody.Dock = DockStyle.Fill;
             pnlBody.ForeColor = Theme.Text;
             pnlBody.Name = "pnlBody";
-            pnlBody.Size = new Size(658, 176);
+            pnlBody.Size = new Size(718, 176);
             pnlBody.TabIndex = 1;
             //
             // lblAreaCaption
@@ -310,7 +314,7 @@ namespace WinCap
             //
             // btnReset
             //
-            ConfigureIconButton(btnReset, "", new Point(478, 10), new Size(26, 24), 9F);
+            ConfigureIconButton(btnReset, "", new Point(538, 10), new Size(26, 24), 9F);
             btnReset.Name = "btnReset";
             btnReset.TabIndex = 5;
             btnReset.Click += btnReset_Click;
@@ -321,10 +325,33 @@ namespace WinCap
             lblPreview.Name = "lblPreview";
             tglPreview.Name = "tglPreview";
             tglPreview.CheckedChanged += tglPreview_CheckedChanged;
-            ConfigureOptionRow(lblClipboard, tglClipboard, "Copy to clipboard", 70, 7);
+            // "Copy [image|file path] to clipboard": cmbClipboard and lblClipboardSuffix are
+            // placed after lblClipboard at run time (LayoutClipboardRow), so the row follows the text width.
+            ConfigureOptionRow(lblClipboard, tglClipboard, "Copy", 70, 8);
             lblClipboard.Name = "lblClipboard";
             tglClipboard.Name = "tglClipboard";
+            tglClipboard.AccessibleName = "Copy to clipboard";
             tglClipboard.CheckedChanged += tglClipboard_CheckedChanged;
+            cmbClipboard.AccessibleName = "Clipboard content";
+            cmbClipboard.BackColor = Theme.Raised;
+            cmbClipboard.DrawMode = DrawMode.OwnerDrawFixed;
+            cmbClipboard.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbClipboard.FlatStyle = FlatStyle.Flat;
+            cmbClipboard.Font = new Font("Segoe UI", 9F);
+            cmbClipboard.ForeColor = Theme.Text;
+            cmbClipboard.Items.AddRange(new object[] { "image", "file path" });
+            cmbClipboard.Location = new Point(352, 68);
+            cmbClipboard.Name = "cmbClipboard";
+            cmbClipboard.Size = new Size(84, 23);
+            cmbClipboard.TabIndex = 7;
+            cmbClipboard.DrawItem += cmbClipboard_DrawItem;
+            cmbClipboard.SelectedIndexChanged += cmbClipboard_SelectedIndexChanged;
+            lblClipboardSuffix.AutoSize = true;
+            lblClipboardSuffix.Font = new Font("Segoe UI", 9.75F);
+            lblClipboardSuffix.ForeColor = Theme.Text;
+            lblClipboardSuffix.Location = new Point(440, 71);
+            lblClipboardSuffix.Name = "lblClipboardSuffix";
+            lblClipboardSuffix.Text = "to clipboard";
             ConfigureOptionRow(lblCursor, tglCursor, "Capture cursor", 102, 8);
             lblCursor.Name = "lblCursor";
             tglCursor.Name = "tglCursor";
@@ -336,7 +363,7 @@ namespace WinCap
             //
             // btnDelayOptions
             //
-            ConfigureIconButton(btnDelayOptions, "", new Point(436, 132), new Size(24, 24), 8.25F);
+            ConfigureIconButton(btnDelayOptions, "", new Point(496, 132), new Size(24, 24), 8.25F);
             btnDelayOptions.Name = "btnDelayOptions";
             btnDelayOptions.TabIndex = 9;
             btnDelayOptions.Click += btnDelayOptions_Click;
@@ -344,7 +371,7 @@ namespace WinCap
             // pnlSeparatorV2
             //
             pnlSeparatorV2.BackColor = Theme.Divider;
-            pnlSeparatorV2.Location = new Point(522, 16);
+            pnlSeparatorV2.Location = new Point(582, 16);
             pnlSeparatorV2.Name = "pnlSeparatorV2";
             pnlSeparatorV2.Size = new Size(1, 146);
             //
@@ -352,7 +379,7 @@ namespace WinCap
             //
             btnCapture.Font = new Font("Segoe UI Semibold", 10F);
             btnCapture.Glyph = "";
-            btnCapture.Location = new Point(538, 16);
+            btnCapture.Location = new Point(598, 16);
             btnCapture.Name = "btnCapture";
             btnCapture.Size = new Size(106, 106);
             btnCapture.TabIndex = 11;
@@ -367,7 +394,7 @@ namespace WinCap
             lnkHotkey.Font = new Font("Segoe UI", 8.25F);
             lnkHotkey.LinkBehavior = LinkBehavior.HoverUnderline;
             lnkHotkey.LinkColor = Theme.TextMuted;
-            lnkHotkey.Location = new Point(526, 130);
+            lnkHotkey.Location = new Point(586, 130);
             lnkHotkey.Name = "lnkHotkey";
             lnkHotkey.Size = new Size(130, 30);
             lnkHotkey.TabIndex = 12;
@@ -384,7 +411,7 @@ namespace WinCap
             pnlStatus.Controls.Add(pnlStatusLine);
             pnlStatus.Dock = DockStyle.Bottom;
             pnlStatus.Name = "pnlStatus";
-            pnlStatus.Size = new Size(658, 30);
+            pnlStatus.Size = new Size(718, 30);
             pnlStatus.TabIndex = 2;
             //
             // lblStatus
@@ -423,14 +450,14 @@ namespace WinCap
             pnlStatusLine.BackColor = Theme.Divider;
             pnlStatusLine.Dock = DockStyle.Top;
             pnlStatusLine.Name = "pnlStatusLine";
-            pnlStatusLine.Size = new Size(658, 1);
+            pnlStatusLine.Size = new Size(718, 1);
             //
             // MainForm
             //
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = Theme.Border;
-            ClientSize = new Size(660, 252);
+            ClientSize = new Size(720, 252);
             Controls.Add(pnlBody);
             Controls.Add(pnlStatus);
             Controls.Add(pnlTitle);
@@ -497,7 +524,7 @@ namespace WinCap
             label.ForeColor = Theme.Text;
             label.Location = new Point(316, y + 1);
             label.Text = text;
-            toggle.Location = new Point(468, y);
+            toggle.Location = new Point(528, y);
             toggle.Size = new Size(36, 20);
             toggle.TabIndex = tabIndex;
         }
@@ -540,6 +567,8 @@ namespace WinCap
         private ToggleSwitch tglPreview;
         private Label lblClipboard;
         private ToggleSwitch tglClipboard;
+        private ComboBox cmbClipboard;
+        private Label lblClipboardSuffix;
         private Label lblCursor;
         private ToggleSwitch tglCursor;
         private Label lblDelay;
