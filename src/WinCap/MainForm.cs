@@ -590,9 +590,9 @@ public partial class MainForm : Form
         {
             Directory.CreateDirectory(_settings.SaveFolder);
             if (_lastFilePath != null && File.Exists(_lastFilePath))
-                Process.Start("explorer.exe", $"/select,\"{_lastFilePath}\"");
+                FolderOpener.ShowFile(_lastFilePath);
             else
-                Process.Start(new ProcessStartInfo(_settings.SaveFolder) { UseShellExecute = true });
+                FolderOpener.OpenFolder(_settings.SaveFolder);
         }
         catch (Exception ex)
         {
@@ -791,7 +791,7 @@ public partial class MainForm : Form
                 "Update WinCap", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             try
             {
-                Process.Start("explorer.exe", $"/select,\"{packagePath}\"");
+                FolderOpener.ShowFile(packagePath);
             }
             catch
             {
