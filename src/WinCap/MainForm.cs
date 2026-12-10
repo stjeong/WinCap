@@ -498,7 +498,7 @@ public partial class MainForm : Form
             using Bitmap fileImage = WithBorder(scaled ?? image);
 
             string path = SaveImage(fileImage);
-            _lastFilePath = path;
+            SetLastFile(path);
 
             var notes = new List<string>();
             if (scaled != null)
@@ -603,7 +603,7 @@ public partial class MainForm : Form
 
             SetStatus("Saving video...");
             RecordingResult result = await recorder.StopAsync();
-            _lastFilePath = result.Path;
+            SetLastFile(result.Path);
 
             var notes = new List<string>();
             if (videoSize != area.Size && (videoSize.Width < area.Width - 1 || videoSize.Height < area.Height - 1))
@@ -844,6 +844,50 @@ public partial class MainForm : Form
             TextRenderer.DrawText(e.Graphics, glyph, glyphFont, new Rectangle(x, r.Y, gs.Width, r.Height), Theme.Accent, flags);
             TextRenderer.DrawText(e.Graphics, caption, btnOpenFolder.Font, new Rectangle(x + gs.Width + gap, r.Y, cs.Width, r.Height), btnOpenFolder.ForeColor, flags);
         }
+    }
+
+    /// <summary>Remembers the newest capture and enables "Open in viewer" for it.</summary>
+    private void SetLastFile(string path)
+    {
+        _lastFilePath = path;
+        btnOpenViewer.Enabled = true;
+        toolTip.SetToolTip(btnOpenViewer, $"Open the last capture in {ViewerOpener.ViewerName(path)}\n{path}");
+    }
+
+    private void btnOpenViewer_Click(object? sender, EventArgs e)
+    {
+        if (!TryGetLastFile(out string path)) return;
+        try
+        {
+            ViewerOpener.Open(path);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Could not open the capture:\n{ex.Message}", "Open in viewer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    /// <summary>Draws a glyph followed by the caption, centered; dimmed until there is a capture.</summary>
+    private void btnOpenViewer_Paint(object? sender, PaintEventArgs e)
+    {
+        const string glyph = ""; // OpenInNewWindow (Segoe MDL2 Assets)
+        const string caption = "Open in viewer";
+        const TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+
+        bool enabled = btnOpenViewer.Enabled;
+        if (!enabled)
+        {
+            using var bg = new SolidBrush(Theme.Raised);
+            e.Graphics.FillRectangle(bg, btnOpenViewer.ClientRectangle);
+        }
+        using var glyphFont = new Font(Theme.IconFont, btnOpenViewer.Font.Size);
+        Size gs = TextRenderer.MeasureText(e.Graphics, glyph, glyphFont, Size.Empty, flags);
+        Size cs = TextRenderer.MeasureText(e.Graphics, caption, btnOpenViewer.Font, Size.Empty, flags);
+        int gap = LogicalToDeviceUnits(5);
+        int x = Math.Max(0, (btnOpenViewer.Width - (gs.Width + gap + cs.Width)) / 2);
+        var r = btnOpenViewer.ClientRectangle;
+        TextRenderer.DrawText(e.Graphics, glyph, glyphFont, new Rectangle(x, r.Y, gs.Width, r.Height), enabled ? Theme.Accent : Theme.TextDim, flags);
+        TextRenderer.DrawText(e.Graphics, caption, btnOpenViewer.Font, new Rectangle(x + gs.Width + gap, r.Y, cs.Width, r.Height), enabled ? btnOpenViewer.ForeColor : Theme.TextDim, flags);
     }
 
     private void OpenCaptureFolder()

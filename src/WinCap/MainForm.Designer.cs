@@ -77,6 +77,7 @@ namespace WinCap
             pnlStatus = new Panel();
             lblStatus = new Label();
             btnOpenFolder = new Button();
+            btnOpenViewer = new Button();
             pnlStatusLine = new Panel();
             toolTip = new ToolTip(components);
             pnlTitle.SuspendLayout();
@@ -244,6 +245,7 @@ namespace WinCap
             pnlBody.Controls.Add(tglDelay);
             pnlBody.Controls.Add(pnlSeparatorV2);
             pnlBody.Controls.Add(btnCapture);
+            pnlBody.Controls.Add(btnOpenViewer);
             pnlBody.Controls.Add(lnkHotkey);
             pnlBody.Dock = DockStyle.Fill;
             pnlBody.ForeColor = Theme.Text;
@@ -414,11 +416,31 @@ namespace WinCap
             btnCapture.Glyph = "";
             btnCapture.Location = new Point(598, 16);
             btnCapture.Name = "btnCapture";
-            btnCapture.Size = new Size(106, 106);
+            btnCapture.Size = new Size(106, 84);
             btnCapture.TabIndex = 11;
             btnCapture.Text = "Capture";
             btnCapture.UseVisualStyleBackColor = false;
             btnCapture.Click += btnCapture_Click;
+            //
+            // btnOpenViewer
+            //
+            btnOpenViewer.AccessibleName = "Open in viewer";
+            btnOpenViewer.BackColor = Theme.Raised;
+            btnOpenViewer.Enabled = false;
+            btnOpenViewer.FlatAppearance.BorderSize = 0;
+            btnOpenViewer.FlatAppearance.MouseDownBackColor = Theme.RaisedSelected;
+            btnOpenViewer.FlatAppearance.MouseOverBackColor = Theme.RaisedHover;
+            btnOpenViewer.FlatStyle = FlatStyle.Flat;
+            btnOpenViewer.Font = new Font("Segoe UI", 9F);
+            btnOpenViewer.ForeColor = Theme.Text;
+            btnOpenViewer.Location = new Point(598, 106);
+            btnOpenViewer.Name = "btnOpenViewer";
+            btnOpenViewer.Size = new Size(106, 28);
+            btnOpenViewer.TabIndex = 12;
+            btnOpenViewer.Text = ""; // glyph + caption drawn in btnOpenViewer_Paint
+            btnOpenViewer.UseVisualStyleBackColor = false;
+            btnOpenViewer.Click += btnOpenViewer_Click;
+            btnOpenViewer.Paint += btnOpenViewer_Paint;
             //
             // lnkHotkey
             //
@@ -427,10 +449,10 @@ namespace WinCap
             lnkHotkey.Font = new Font("Segoe UI", 8.25F);
             lnkHotkey.LinkBehavior = LinkBehavior.HoverUnderline;
             lnkHotkey.LinkColor = Theme.TextMuted;
-            lnkHotkey.Location = new Point(586, 130);
+            lnkHotkey.Location = new Point(586, 138);
             lnkHotkey.Name = "lnkHotkey";
-            lnkHotkey.Size = new Size(130, 30);
-            lnkHotkey.TabIndex = 12;
+            lnkHotkey.Size = new Size(130, 26);
+            lnkHotkey.TabIndex = 13;
             lnkHotkey.TabStop = true;
             lnkHotkey.Text = "Add Hotkey";
             lnkHotkey.TextAlign = ContentAlignment.MiddleCenter;
@@ -619,6 +641,7 @@ namespace WinCap
         private Panel pnlStatus;
         private Label lblStatus;
         private Button btnOpenFolder;
+        private Button btnOpenViewer;
         private Panel pnlStatusLine;
         private ToolTip toolTip;
     }
