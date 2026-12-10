@@ -76,11 +76,14 @@ internal sealed class CountdownForm : Form
     /// </summary>
     /// <remarks>
     /// The countdown window never gets keyboard focus (no-activate, click-through), so Esc is
-    /// detected by polling the global key state. This does not swallow Esc in other programs.
+    /// detected globally: a low-level keyboard hook sees every key-down, even a quick tap that a
+    /// key-state poll would miss. Polling stays as a fallback for when the hook can't be set.
+    /// Esc is passed on, not swallowed, in the other programs.
     /// </remarks>
     public static async Task<bool> RunAsync(int seconds)
     {
         using var form = new CountdownForm();
+        using var escHook = new EscapeKeyHook();
         form.Show();
 
         // Ignore an Esc that is already held down when the countdown starts; require a new press.
@@ -97,7 +100,7 @@ internal sealed class CountdownForm : Form
             {
                 await Task.Delay(PollIntervalMs);
                 bool escDown = IsEscDown();
-                if (escDown && !escWasDown)
+                if (escHook.WasPressed || (escDown && !escWasDown))
                 {
                     canceled = true;
                     break;

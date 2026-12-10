@@ -155,6 +155,48 @@ internal static class NativeMethods
     public static extern IntPtr GetLastActivePopup(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    /// <summary>
+    /// Makes <paramref name="hwnd"/> the foreground window even when another program has the
+    /// foreground (SetForegroundWindow alone is refused then): briefly shares input state with
+    /// the foreground thread. Returns true when the window ended up in the foreground.
+    /// </summary>
+    public static bool ForceForeground(IntPtr hwnd)
+    {
+        IntPtr foreground = GetForegroundWindow();
+        if (foreground == hwnd)
+            return true;
+
+        uint foregroundThread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out _) : 0;
+        uint thisThread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != thisThread
+            && AttachThreadInput(thisThread, foregroundThread, true);
+        try
+        {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(thisThread, foregroundThread, false);
+        }
+        return GetForegroundWindow() == hwnd;
+    }
+
+    [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsZoomed(IntPtr hWnd);
 

@@ -29,6 +29,7 @@ internal sealed class SelectionOverlayForm : Form
     private readonly Dictionary<IntPtr, Rectangle> _resolvedBounds = new();
     private readonly Font _labelFont;
     private readonly Font _hintFont;
+    private EscapeKeyHook? _escHook; // Esc cancels even when the overlay did not get keyboard focus
     private readonly Pen _selectionPen;
 
     private bool _dragging;         // left button held down (drag selection)
@@ -105,7 +106,17 @@ internal sealed class SelectionOverlayForm : Form
     {
         base.OnShown(e);
         Bounds = _virtual; // re-apply in case the system adjusted it
+
+        // After a time delay another program may be in the foreground, and Windows then refuses a plain
+        // Activate(): take the foreground explicitly so the keyboard (Space, arrows, Enter, Esc) works,
+        // and watch Esc globally in case that is refused as well.
         Activate();
+        NativeMethods.ForceForeground(Handle);
+        _escHook = new EscapeKeyHook();
+        _escHook.Pressed += (_, _) =>
+        {
+            if (Visible && !IsDisposed) DialogResult = DialogResult.Cancel;
+        };
 
         _hintText = _kind == SelectionKind.Region
             ? "Drag to select a region, or press Space to start and Space / click to finish   ·   Shift: slow mouse   ·   Esc / right-click to cancel"
@@ -589,10 +600,18 @@ internal sealed class SelectionOverlayForm : Form
         return path;
     }
 
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _escHook?.Dispose();
+        _escHook = null;
+        base.OnFormClosed(e);
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _escHook?.Dispose();
             _dimmed.Dispose();
             _labelFont.Dispose();
             _hintFont.Dispose();
