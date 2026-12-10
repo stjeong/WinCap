@@ -70,6 +70,13 @@ public sealed class AppSettings
     public bool TimeDelayEnabled { get; set; }
     public int DelaySeconds { get; set; } = 3;
 
+    // ---- Video (main window, Video tab) ----
+    /// <summary>The Video tab is selected: Capture records a video.</summary>
+    public bool VideoMode { get; set; }
+    public bool VideoCaptureCursor { get; set; } = true;
+    public bool RecordMicrophone { get; set; }
+    public bool RecordSystemAudio { get; set; } = true;
+
     // ---- Hotkey (RegisterHotKey MOD_* flags + virtual key) ----
     public uint HotkeyModifiers { get; set; }
     public Keys HotkeyKey { get; set; } = Keys.None;
@@ -104,6 +111,9 @@ public sealed class AppSettings
         CaptureCursor = d.CaptureCursor;
         TimeDelayEnabled = d.TimeDelayEnabled;
         DelaySeconds = d.DelaySeconds;
+        VideoCaptureCursor = d.VideoCaptureCursor;
+        RecordMicrophone = d.RecordMicrophone;
+        RecordSystemAudio = d.RecordSystemAudio;
     }
 
     public static AppSettings Load()

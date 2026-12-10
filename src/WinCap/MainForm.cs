@@ -5,6 +5,7 @@ using WinCap.Controls;
 using WinCap.Dialogs;
 using WinCap.Hotkeys;
 using WinCap.Native;
+using WinCap.Recording;
 using WinCap.Settings;
 using WinCap.Updates;
 
@@ -16,6 +17,8 @@ public partial class MainForm : Form
 
     private readonly AppSettings _settings;
     private bool _busy;
+    /// <summary>Set while a video is being recorded: completing it stops the recording.</summary>
+    private TaskCompletionSource? _stopRecording;
     private bool _loadingUi;
     private bool _hotkeyRegistered;
     private string? _lastFilePath;
@@ -26,7 +29,6 @@ public partial class MainForm : Form
 
         _settings = AppSettings.Load();
         mnuMain.Renderer = new DarkMenuRenderer();
-        segMode.SelectedIndex = 0; // Image
         Icon = AppIcon.Create();
         UpdateLogoImage();
         lblLogo.SizeChanged += (_, _) => UpdateLogoImage(); // re-render after DPI scaling
@@ -39,6 +41,9 @@ public partial class MainForm : Form
             "Window mode: exclude the invisible shadow margin that some windows\n" +
             "(e.g. WPF/Electron apps with custom title bars) have around their content.");
         toolTip.SetToolTip(cmbClipboard, "After a capture, copy the image itself or the path of the saved file");
+        toolTip.SetToolTip(tglVideoCursor, "Show the mouse pointer in the video");
+        toolTip.SetToolTip(tglMicrophone, "Record the default microphone");
+        toolTip.SetToolTip(tglSystemAudio, "Record what the computer plays (default output device)");
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
@@ -86,7 +91,10 @@ public partial class MainForm : Form
     {
         if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
         {
-            _ = RunCaptureAsync(repeatLast: true);
+            if (_stopRecording != null)
+                _stopRecording.TrySetResult(); // the hotkey also stops a recording
+            else
+                _ = RunCaptureAsync(repeatLast: true);
             return;
         }
         if (m.Msg == NativeMethods.WM_WINCAP_SHOW && NativeMethods.WM_WINCAP_SHOW != 0)
@@ -132,6 +140,7 @@ public partial class MainForm : Form
         _loadingUi = true;
         try
         {
+            segMode.SelectedIndex = _settings.VideoMode ? 1 : 0;
             segSelection.SelectedIndex = (int)_settings.Mode;
             chkTrimMargins.Checked = _settings.TrimWindowMargins;
             chkTrimMargins.Enabled = _settings.Mode == CaptureMode.Window;
@@ -141,6 +150,10 @@ public partial class MainForm : Form
             cmbClipboard.SelectedIndex = (int)_settings.ClipboardContent;
             tglCursor.Checked = _settings.CaptureCursor;
             tglDelay.Checked = _settings.TimeDelayEnabled;
+            tglVideoCursor.Checked = _settings.VideoCaptureCursor;
+            tglMicrophone.Checked = _settings.RecordMicrophone;
+            tglSystemAudio.Checked = _settings.RecordSystemAudio;
+            ApplyModeUi();
             mnuViewAlwaysOnTop.Checked = _settings.AlwaysOnTop;
             TopMost = _settings.AlwaysOnTop;
             UpdateDelayLabel();
@@ -316,10 +329,58 @@ public partial class MainForm : Form
 
     private void segMode_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (segMode.SelectedIndex != 1) return;
-        segMode.SelectedIndex = 0; // only Image is implemented
-        MessageBox.Show(this, "Video capture is not available yet.\nOnly image capture is implemented in this version.",
-            "WinCap", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (_loadingUi || segMode.SelectedIndex < 0) return;
+        _settings.VideoMode = segMode.SelectedIndex == 1;
+        ApplyModeUi();
+        _settings.Save();
+    }
+
+    /// <summary>Image tab: image options and effects. Video tab: cursor and audio options.</summary>
+    private void ApplyModeUi()
+    {
+        bool video = _settings.VideoMode;
+        pnlBody.SuspendLayout();
+        foreach (Control c in new Control[]
+                 {
+                     lblPreview, tglPreview, lblClipboard, cmbClipboard, lblClipboardSuffix, tglClipboard,
+                     lblCursor, tglCursor, lblEffects, segEffects, btnEffectsSettings,
+                 })
+        {
+            c.Visible = !video;
+        }
+        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio })
+        {
+            c.Visible = video;
+        }
+        pnlBody.ResumeLayout();
+
+        btnCapture.Text = video ? "Record" : "Capture";
+        btnCapture.Glyph = video ? "\uE7C8" : "\uE722"; // Record / Camera
+        btnCapture.Invalidate();
+        toolTip.SetToolTip(btnCapture, video
+            ? "Select an area and record it as an MP4 video"
+            : "Select an area and capture it as an image");
+    }
+
+    private void tglVideoCursor_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi) return;
+        _settings.VideoCaptureCursor = tglVideoCursor.Checked;
+        _settings.Save();
+    }
+
+    private void tglMicrophone_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi) return;
+        _settings.RecordMicrophone = tglMicrophone.Checked;
+        _settings.Save();
+    }
+
+    private void tglSystemAudio_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi) return;
+        _settings.RecordSystemAudio = tglSystemAudio.Checked;
+        _settings.Save();
     }
 
     // ------------------------------------------------------------------
@@ -394,6 +455,11 @@ public partial class MainForm : Form
     /// <param name="repeatLast">true when triggered by the hotkey: capture the last captured area again.</param>
     private async Task RunCaptureAsync(bool repeatLast)
     {
+        if (_settings.VideoMode)
+        {
+            await RunRecordingAsync(repeatLast);
+            return;
+        }
         if (_busy) return;
         _busy = true;
 
@@ -476,6 +542,116 @@ public partial class MainForm : Form
         }
     }
 
+    // ------------------------------------------------------------------
+    //  Video recording
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Video tab: select the area, optional time delay, then record until Stop (toolbar) or the hotkey.
+    /// </summary>
+    /// <param name="repeatLast">true when triggered by the hotkey: record the last captured area again.</param>
+    private async Task RunRecordingAsync(bool repeatLast)
+    {
+        if (_busy) return;
+        _busy = true;
+
+        bool wasVisible = Visible && WindowState != FormWindowState.Minimized;
+        try
+        {
+            if (wasVisible)
+            {
+                Hide();
+                await Task.Delay(250); // let DWM finish hiding the window
+            }
+
+            if (SelectRecordingArea(repeatLast) is not { } area)
+            {
+                SetStatus("Recording canceled.");
+                return;
+            }
+            Size videoSize = ScreenRecorder.GetVideoSize(area.Size); // throws when the area is too small
+
+            if (_settings.TimeDelayEnabled && _settings.DelaySeconds > 0)
+            {
+                if (!await CountdownForm.RunAsync(_settings.DelaySeconds))
+                {
+                    SetStatus("Recording canceled (Esc during time delay).");
+                    return;
+                }
+            }
+
+            _settings.LastCapture = CaptureRect.From(area);
+            string path = NewCapturePath(".mp4");
+            var options = new RecordingOptions(path, area, _settings.VideoCaptureCursor,
+                _settings.RecordMicrophone, _settings.RecordSystemAudio);
+
+            ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
+            _stopRecording = new TaskCompletionSource();
+            using (var frame = RecordingFrame.IsUseful(area) ? new RecordingFrame(area) : null)
+            using (var toolbar = new RecordingToolbar(recorder))
+            {
+                toolbar.StopRequested += (_, _) => _stopRecording?.TrySetResult();
+                frame?.Show();
+                toolbar.Show();
+                toolbar.PlaceNear(area);
+                SetStatus("Recording...");
+
+                await _stopRecording.Task;
+                toolbar.Hide();
+                frame?.Hide();
+            }
+
+            SetStatus("Saving video...");
+            RecordingResult result = await recorder.StopAsync();
+            _lastFilePath = result.Path;
+
+            var notes = new List<string>();
+            if (videoSize != area.Size && (videoSize.Width < area.Width - 1 || videoSize.Height < area.Height - 1))
+                notes.Add($"scaled down from {area.Width}×{area.Height}");
+            notes.Add(result.HasAudio ? "with audio" : "no audio");
+            notes.AddRange(result.Warnings);
+            string duration = result.Duration.TotalHours >= 1 ? result.Duration.ToString(@"h\:mm\:ss") : result.Duration.ToString(@"m\:ss");
+            SetStatus($"Saved video {result.VideoSize.Width}×{result.VideoSize.Height}, {duration}: {result.Path} ({string.Join(", ", notes)})");
+            _settings.Save();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Recording failed.");
+            MessageBox.Show(this, $"Recording failed:\n{ex.Message}", "WinCap", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _stopRecording = null;
+            if (wasVisible)
+            {
+                Show();
+                Activate();
+            }
+            _busy = false;
+        }
+    }
+
+    /// <summary>The screen rectangle to record, or null when the selection was canceled.</summary>
+    private Rectangle? SelectRecordingArea(bool repeatLast)
+    {
+        Rectangle virtualScreen = ScreenCapture.VirtualScreen;
+        if (repeatLast && _settings.LastCapture is { } last)
+        {
+            Rectangle r = Rectangle.Intersect(last.ToRectangle(), virtualScreen);
+            if (r.Width > 0 && r.Height > 0)
+                return r;
+        }
+
+        if (_settings.Mode == CaptureMode.Fullscreen)
+            return Screen.FromPoint(Cursor.Position).Bounds; // one monitor: the one with the mouse
+
+        using var snapshot = ScreenCapture.Capture(virtualScreen, includeCursor: false);
+        if (SelectArea(snapshot, virtualScreen) is not { } selected)
+            return null;
+        selected.Intersect(virtualScreen);
+        return selected.Width > 0 && selected.Height > 0 ? selected : null;
+    }
+
     /// <summary>Returns a new bitmap with the Border effect applied (or an unchanged copy).</summary>
     private Bitmap WithBorder(Bitmap source) =>
         _settings.BorderEnabled
@@ -504,18 +680,10 @@ public partial class MainForm : Form
             case CaptureMode.Region:
             default:
             {
-                var kind = _settings.Mode == CaptureMode.Window ? SelectionKind.Window : SelectionKind.Region;
-                // Enumerate windows before the overlay appears so it is not part of the list.
-                var windows = kind == SelectionKind.Window ? WindowFinder.GetVisibleWindows() : [];
                 using var snapshot = ScreenCapture.Capture(virtualScreen, cursor);
-                Func<WindowInfo, Rectangle>? resolveBounds = _settings.TrimWindowMargins
-                    ? w => w.MayHaveTransparentMargin ? WindowMarginTrimmer.Trim(w.Handle, w.Bounds) : w.Bounds
-                    : null;
-                using var overlay = new SelectionOverlayForm(snapshot, virtualScreen, kind, windows, resolveBounds);
-                if (overlay.ShowDialog() != DialogResult.OK)
+                if (SelectArea(snapshot, virtualScreen) is not { } selected)
                     return (null, Rectangle.Empty);
 
-                Rectangle selected = overlay.SelectedBounds;
                 Rectangle relative = selected;
                 relative.Offset(-virtualScreen.X, -virtualScreen.Y);
                 relative.Intersect(new Rectangle(Point.Empty, snapshot.Size));
@@ -527,10 +695,31 @@ public partial class MainForm : Form
         }
     }
 
-    private string SaveImage(Bitmap image)
+    /// <summary>
+    /// Shows the Region / Window selection over a frozen <paramref name="snapshot"/> of the virtual screen.
+    /// Returns the selected screen rectangle, or null when canceled.
+    /// </summary>
+    private Rectangle? SelectArea(Bitmap snapshot, Rectangle virtualScreen)
+    {
+        var kind = _settings.Mode == CaptureMode.Window ? SelectionKind.Window : SelectionKind.Region;
+        var windows = kind == SelectionKind.Window ? WindowFinder.GetVisibleWindows() : [];
+        Func<WindowInfo, Rectangle>? resolveBounds = _settings.TrimWindowMargins
+            ? w => w.MayHaveTransparentMargin ? WindowMarginTrimmer.Trim(w.Handle, w.Bounds) : w.Bounds
+            : null;
+        using var overlay = new SelectionOverlayForm(snapshot, virtualScreen, kind, windows, resolveBounds);
+        return overlay.ShowDialog() == DialogResult.OK ? overlay.SelectedBounds : null;
+    }
+
+    /// <summary>A new file path in the save folder: Capture_yyyyMMdd_HHmmss_fff + <paramref name="extension"/>.</summary>
+    private string NewCapturePath(string extension)
     {
         string folder = string.IsNullOrWhiteSpace(_settings.SaveFolder) ? AppSettings.DefaultSaveFolder : _settings.SaveFolder;
         Directory.CreateDirectory(folder);
+        return Path.Combine(folder, $"Capture_{DateTime.Now:yyyyMMdd_HHmmss_fff}{extension}");
+    }
+
+    private string SaveImage(Bitmap image)
+    {
 
         (string ext, ImageFormat format) = _settings.ImageFormat.ToUpperInvariant() switch
         {
@@ -539,7 +728,7 @@ public partial class MainForm : Form
             _ => (".png", ImageFormat.Png),
         };
 
-        string path = Path.Combine(folder, $"Capture_{DateTime.Now:yyyyMMdd_HHmmss_fff}{ext}");
+        string path = NewCapturePath(ext);
 
         if (format.Guid == ImageFormat.Jpeg.Guid)
         {

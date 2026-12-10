@@ -5,6 +5,7 @@
     <TargetFramework>net9.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>WinCap</RootNamespace>
     <AssemblyName>WinCap</AssemblyName>
@@ -22,12 +23,16 @@
 
     <Product>WinCap</Product>
     <AssemblyTitle>WinCap - Screen Capture</AssemblyTitle>
-    <Version>1.0.6</Version>
+    <Version>1.0.7</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <!-- Also embedded so the window / taskbar can use every size in the .ico -->
     <EmbeddedResource Include="app.ico" LogicalName="WinCap.app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="3.3.0" />
   </ItemGroup>
 
 </Project>

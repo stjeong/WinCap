@@ -62,6 +62,12 @@ namespace WinCap
             lblClipboardSuffix = new Label();
             lblCursor = new Label();
             tglCursor = new ToggleSwitch();
+            lblVideoCursor = new Label();
+            tglVideoCursor = new ToggleSwitch();
+            lblMicrophone = new Label();
+            tglMicrophone = new ToggleSwitch();
+            lblSystemAudio = new Label();
+            tglSystemAudio = new ToggleSwitch();
             lblDelay = new Label();
             btnDelayOptions = new Button();
             tglDelay = new ToggleSwitch();
@@ -227,6 +233,12 @@ namespace WinCap
             pnlBody.Controls.Add(lblClipboardSuffix);
             pnlBody.Controls.Add(lblCursor);
             pnlBody.Controls.Add(tglCursor);
+            pnlBody.Controls.Add(lblVideoCursor);
+            pnlBody.Controls.Add(tglVideoCursor);
+            pnlBody.Controls.Add(lblMicrophone);
+            pnlBody.Controls.Add(tglMicrophone);
+            pnlBody.Controls.Add(lblSystemAudio);
+            pnlBody.Controls.Add(tglSystemAudio);
             pnlBody.Controls.Add(lblDelay);
             pnlBody.Controls.Add(btnDelayOptions);
             pnlBody.Controls.Add(tglDelay);
@@ -356,6 +368,27 @@ namespace WinCap
             lblCursor.Name = "lblCursor";
             tglCursor.Name = "tglCursor";
             tglCursor.CheckedChanged += tglCursor_CheckedChanged;
+            //
+            // video option rows (shown instead of the image rows on the Video tab)
+            //
+            ConfigureOptionRow(lblVideoCursor, tglVideoCursor, "Capture cursor", 38, 6);
+            lblVideoCursor.Name = "lblVideoCursor";
+            tglVideoCursor.Name = "tglVideoCursor";
+            lblVideoCursor.Visible = false;
+            tglVideoCursor.Visible = false;
+            tglVideoCursor.CheckedChanged += tglVideoCursor_CheckedChanged;
+            ConfigureOptionRow(lblMicrophone, tglMicrophone, "Record microphone", 70, 7);
+            lblMicrophone.Name = "lblMicrophone";
+            tglMicrophone.Name = "tglMicrophone";
+            lblMicrophone.Visible = false;
+            tglMicrophone.Visible = false;
+            tglMicrophone.CheckedChanged += tglMicrophone_CheckedChanged;
+            ConfigureOptionRow(lblSystemAudio, tglSystemAudio, "Record system audio", 102, 8);
+            lblSystemAudio.Name = "lblSystemAudio";
+            tglSystemAudio.Name = "tglSystemAudio";
+            lblSystemAudio.Visible = false;
+            tglSystemAudio.Visible = false;
+            tglSystemAudio.CheckedChanged += tglSystemAudio_CheckedChanged;
             ConfigureOptionRow(lblDelay, tglDelay, "Time delay", 134, 10);
             lblDelay.Name = "lblDelay";
             tglDelay.Name = "tglDelay";
@@ -571,6 +604,12 @@ namespace WinCap
         private Label lblClipboardSuffix;
         private Label lblCursor;
         private ToggleSwitch tglCursor;
+        private Label lblVideoCursor;
+        private ToggleSwitch tglVideoCursor;
+        private Label lblMicrophone;
+        private ToggleSwitch tglMicrophone;
+        private Label lblSystemAudio;
+        private ToggleSwitch tglSystemAudio;
         private Label lblDelay;
         private Button btnDelayOptions;
         private ToggleSwitch tglDelay;
