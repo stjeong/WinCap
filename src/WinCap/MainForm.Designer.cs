@@ -48,6 +48,7 @@ namespace WinCap
             lblAreaCaption = new Label();
             segSelection = new SegmentedControl();
             chkTrimMargins = new CheckBox();
+            chkMonitors = new CheckStrip();
             lblEffects = new Label();
             lblFrameRate = new Label();
             segFrameRate = new SegmentedControl();
@@ -222,6 +223,7 @@ namespace WinCap
             pnlBody.Controls.Add(lblAreaCaption);
             pnlBody.Controls.Add(segSelection);
             pnlBody.Controls.Add(chkTrimMargins);
+            pnlBody.Controls.Add(chkMonitors);
             pnlBody.Controls.Add(lblEffects);
             pnlBody.Controls.Add(segEffects);
             pnlBody.Controls.Add(lblFrameRate);
@@ -265,14 +267,15 @@ namespace WinCap
             // segSelection
             //
             segSelection.Font = new Font("Segoe UI", 9F);
-            segSelection.Glyphs = new string[] { "", "", "" };
-            segSelection.Items = new string[] { "Region", "Window", "Fullscreen" };
-            segSelection.Location = new Point(20, 36);
+            segSelection.Glyphs = new string[] { "", "", "", "" };
+            segSelection.Items = new string[] { "Region", "Window", "Fullscreen", "Monitor" };
+            segSelection.Location = new Point(16, 36);
             segSelection.Name = "segSelection";
-            segSelection.Size = new Size(258, 64);
+            segSelection.Size = new Size(270, 64);
             segSelection.TabIndex = 1;
             segSelection.Tiles = true;
             segSelection.SelectedIndexChanged += segSelection_SelectedIndexChanged;
+            segSelection.MouseUp += segSelection_MouseUp;
             //
             // chkTrimMargins
             //
@@ -291,6 +294,18 @@ namespace WinCap
             chkTrimMargins.Text = "Trim transparent window margins";
             chkTrimMargins.UseVisualStyleBackColor = false;
             chkTrimMargins.CheckedChanged += chkTrimMargins_CheckedChanged;
+            //
+            // chkMonitors (Monitor mode, in place of chkTrimMargins; filled in MainForm.RefreshMonitors)
+            //
+            chkMonitors.AccessibleName = "Monitors to capture";
+            chkMonitors.Font = new Font("Segoe UI", 9.75F);
+            chkMonitors.Location = new Point(20, 106);
+            chkMonitors.Name = "chkMonitors";
+            chkMonitors.Size = new Size(262, 24);
+            chkMonitors.TabIndex = 2;
+            chkMonitors.Visible = false;
+            chkMonitors.CheckedChanged += chkMonitors_CheckedChanged;
+            chkMonitors.MouseEnter += chkMonitors_MouseEnter;
             //
             // lblEffects
             //
@@ -637,6 +652,7 @@ namespace WinCap
         private Label lblAreaCaption;
         private SegmentedControl segSelection;
         private CheckBox chkTrimMargins;
+        private CheckStrip chkMonitors;
         private Label lblEffects;
         private SegmentedControl segEffects;
         private Label lblFrameRate;

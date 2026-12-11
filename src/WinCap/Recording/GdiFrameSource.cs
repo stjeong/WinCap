@@ -10,6 +10,7 @@ namespace WinCap.Recording;
 internal sealed class GdiFrameSource : IFrameSource
 {
     private readonly Rectangle _area;
+    private readonly Rectangle[] _hidden; // in frame pixels
     private readonly Size _size;
     private readonly bool _captureCursor;
     private readonly bool _scaled;
@@ -21,12 +22,17 @@ internal sealed class GdiFrameSource : IFrameSource
     private IntPtr _bits;
     private IntPtr _oldBitmap;
 
-    public GdiFrameSource(Rectangle area, Size videoSize, bool captureCursor)
+    public GdiFrameSource(Rectangle area, IReadOnlyList<Rectangle> hidden, Size videoSize, bool captureCursor)
     {
         _area = area;
         _size = videoSize;
         _captureCursor = captureCursor;
         _scaled = videoSize != area.Size;
+
+        double sx = (double)videoSize.Width / area.Width, sy = (double)videoSize.Height / area.Height;
+        _hidden = hidden.Select(r => Rectangle.Intersect(new Rectangle(Point.Empty, videoSize), Rectangle.FromLTRB(
+            (int)Math.Floor((r.Left - area.Left) * sx), (int)Math.Floor((r.Top - area.Top) * sy),
+            (int)Math.Ceiling((r.Right - area.Left) * sx), (int)Math.Ceiling((r.Bottom - area.Top) * sy)))).ToArray();
     }
 
     public Guid InputFormat => MF.VideoFormat_RGB32;
@@ -44,6 +50,15 @@ internal sealed class GdiFrameSource : IFrameSource
         GdiFlush();
         if (_captureCursor)
             _cursor.Draw(_memDc, _area.Location, (double)_size.Width / _area.Width);
+        if (_hidden.Length > 0)
+        {
+            GdiFlush(); // the cursor must be drawn before it is covered
+            foreach (Rectangle r in _hidden)
+            {
+                for (int y = r.Top; y < r.Bottom; y++)
+                    new Span<int>((int*)_bits + (long)y * _size.Width + r.Left, r.Width).Clear();
+            }
+        }
 
         return MF.CreateSample((void*)_bits, _size.Width * _size.Height * 4, time, duration);
     }

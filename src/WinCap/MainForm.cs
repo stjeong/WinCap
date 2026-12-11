@@ -22,6 +22,8 @@ public partial class MainForm : Form
     private bool _loadingUi;
     private bool _hotkeyRegistered;
     private string? _lastFilePath;
+    private readonly MonitorLabels _monitorLabels = new();
+    private IReadOnlyList<MonitorInfo> _monitors = [];
 
     public MainForm(bool afterUpdate = false)
     {
@@ -40,6 +42,7 @@ public partial class MainForm : Form
         toolTip.SetToolTip(chkTrimMargins,
             "Window mode: exclude the invisible shadow margin that some windows\n" +
             "(e.g. WPF/Electron apps with custom title bars) have around their content.");
+        toolTip.SetToolTip(chkMonitors, "Monitors to capture. Their numbers are shown on the screens for a few seconds.");
         toolTip.SetToolTip(cmbClipboard, "After a capture, copy the image itself or the path of the saved file");
         toolTip.SetToolTip(tglVideoCursor, "Show the mouse pointer in the video");
         toolTip.SetToolTip(tglMicrophone, "Record the default microphone");
@@ -98,6 +101,15 @@ public partial class MainForm : Form
                 _ = RunCaptureAsync(repeatLast: true);
             return;
         }
+        if (m.Msg == NativeMethods.WM_DISPLAYCHANGE && IsHandleCreated)
+        {
+            // After Screen.AllScreens has noticed the change.
+            BeginInvoke(() =>
+            {
+                _monitorLabels.Hide();
+                RefreshMonitors();
+            });
+        }
         if (m.Msg == NativeMethods.WM_WINCAP_SHOW && NativeMethods.WM_WINCAP_SHOW != 0)
         {
             BringToForeground();
@@ -144,7 +156,8 @@ public partial class MainForm : Form
             segMode.SelectedIndex = _settings.VideoMode ? 1 : 0;
             segSelection.SelectedIndex = (int)_settings.Mode;
             chkTrimMargins.Checked = _settings.TrimWindowMargins;
-            chkTrimMargins.Enabled = _settings.Mode == CaptureMode.Window;
+            RefreshMonitors();
+            ApplySelectionUi();
             segEffects.SelectedIndex = _settings.BorderEnabled ? 1 : 0;
             tglPreview.Checked = _settings.PreviewInEditor;
             tglClipboard.Checked = _settings.CopyToClipboard;
@@ -203,9 +216,85 @@ public partial class MainForm : Form
     {
         if (_loadingUi || segSelection.SelectedIndex < 0) return;
         _settings.Mode = (CaptureMode)segSelection.SelectedIndex;
-        chkTrimMargins.Enabled = _settings.Mode == CaptureMode.Window;
+        ApplySelectionUi();
+        if (_settings.Mode == CaptureMode.Monitor)
+        {
+            RefreshMonitors();
+            ShowMonitorNumbers();
+        }
+        else
+        {
+            _monitorLabels.Hide();
+        }
         _settings.Save();
     }
+
+    /// <summary>Second row of the capture area: the monitors in Monitor mode, otherwise the Window option.</summary>
+    private void ApplySelectionUi()
+    {
+        bool monitor = _settings.Mode == CaptureMode.Monitor;
+        chkMonitors.Visible = monitor;
+        chkTrimMargins.Visible = !monitor;
+        chkTrimMargins.Enabled = _settings.Mode == CaptureMode.Window;
+    }
+
+    // ------------------------------------------------------------------
+    //  Monitors
+    // ------------------------------------------------------------------
+
+    /// <summary>Clicking "Monitor" again shows the numbers again.</summary>
+    private void segSelection_MouseUp(object? sender, MouseEventArgs e)
+    {
+        if (_settings.Mode == CaptureMode.Monitor) ShowMonitorNumbers();
+    }
+
+    private void chkMonitors_MouseEnter(object? sender, EventArgs e) => ShowMonitorNumbers();
+
+    private void chkMonitors_CheckedChanged(object? sender, EventArgs e)
+    {
+        _settings.SelectedMonitors = _monitors.Where((_, i) => chkMonitors.IsChecked(i)).Select(m => m.DeviceName).ToList();
+        _settings.Save();
+        ShowMonitorNumbers();
+    }
+
+    /// <summary>Reads the connected monitors again. When none of the chosen ones is connected, the primary is chosen.</summary>
+    private void RefreshMonitors()
+    {
+        _monitors = MonitorInfo.GetAll();
+        if (!_monitors.Any(IsMonitorChosen) && Screen.PrimaryScreen is { } primary)
+            _settings.SelectedMonitors = [primary.DeviceName];
+        chkMonitors.SetItems(_monitors.Select(m => m.Number.ToString()).ToArray(), _monitors.Select(IsMonitorChosen).ToArray());
+    }
+
+    private bool IsMonitorChosen(MonitorInfo monitor) =>
+        _settings.SelectedMonitors.Contains(monitor.DeviceName, StringComparer.OrdinalIgnoreCase);
+
+    private void ShowMonitorNumbers()
+    {
+        if (!_busy && Visible) _monitorLabels.Show(_monitors, IsMonitorChosen);
+    }
+
+    /// <summary>The checked monitors; tells the user when there is none.</summary>
+    private CaptureArea GetMonitorArea() =>
+        MonitorInfo.GetArea(_monitors, IsMonitorChosen)
+        ?? throw new InvalidOperationException("No monitor is selected. Check at least one monitor number below \"Monitor\".");
+
+    /// <summary>The area of the last capture, as far as it is still on the screen.</summary>
+    private CaptureArea? GetLastArea()
+    {
+        if (_settings.LastCapture is not { } last) return null;
+        Rectangle r = Rectangle.Intersect(last.ToRectangle(), ScreenCapture.VirtualScreen);
+        if (r.Width <= 0 || r.Height <= 0) return null;
+        var hidden = (last.Hidden ?? []).Select(h => Rectangle.Intersect(h.ToRectangle(), r))
+            .Where(h => h.Width > 0 && h.Height > 0).ToList();
+        return new CaptureArea(r, hidden);
+    }
+
+    private void SetLastArea(CaptureArea area) =>
+        _settings.LastCapture = CaptureRect.From(area.Bounds) with
+        {
+            Hidden = area.Hidden.Count > 0 ? area.Hidden.Select(CaptureRect.From).ToList() : null,
+        };
 
     private void chkTrimMargins_CheckedChanged(object? sender, EventArgs e)
     {
@@ -476,6 +565,7 @@ public partial class MainForm : Form
         Bitmap? image = null;
         try
         {
+            _monitorLabels.Hide();
             if (wasVisible)
             {
                 Hide();
@@ -491,18 +581,18 @@ public partial class MainForm : Form
                 }
             }
 
-            (image, Rectangle area) = AcquireImage(repeatLast);
+            (image, CaptureArea captured) = AcquireImage(repeatLast);
             if (image == null)
             {
                 SetStatus("Capture canceled.");
                 return;
             }
 
-            _settings.LastCapture = CaptureRect.From(area);
+            SetLastArea(captured);
 
             // File: optionally shrink to 100 % scale (monitor DPI), then apply the border so its
             // thickness is exact in the saved file. Clipboard: original screen pixels.
-            int dpi = ScreenCapture.GetDpiForArea(area);
+            int dpi = ScreenCapture.GetDpiForArea(captured.Bounds);
             using Bitmap? scaled = _settings.ScaleToDpi ? ImageEffects.ScaleToStandardDpi(image, dpi) : null;
             using Bitmap fileImage = WithBorder(scaled ?? image);
 
@@ -567,17 +657,19 @@ public partial class MainForm : Form
         bool wasVisible = Visible && WindowState != FormWindowState.Minimized;
         try
         {
+            _monitorLabels.Hide();
             if (wasVisible)
             {
                 Hide();
                 await Task.Delay(250); // let DWM finish hiding the window
             }
 
-            if (SelectRecordingArea(repeatLast) is not { } area)
+            if (SelectRecordingArea(repeatLast) is not { } selected)
             {
                 SetStatus("Recording canceled.");
                 return;
             }
+            Rectangle area = selected.Bounds;
             Size videoSize = ScreenRecorder.GetVideoSize(area.Size); // throws when the area is too small
 
             if (_settings.TimeDelayEnabled && _settings.DelaySeconds > 0)
@@ -589,10 +681,13 @@ public partial class MainForm : Form
                 }
             }
 
-            _settings.LastCapture = CaptureRect.From(area);
+            SetLastArea(selected);
             string path = NewCapturePath(".mp4");
             var options = new RecordingOptions(path, area, _settings.VideoCaptureCursor,
-                _settings.RecordMicrophone, _settings.RecordSystemAudio, _settings.VideoFramesPerSecond);
+                _settings.RecordMicrophone, _settings.RecordSystemAudio, _settings.VideoFramesPerSecond)
+            {
+                Hidden = selected.Hidden,
+            };
 
             ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
             _stopRecording = new TaskCompletionSource();
@@ -640,25 +735,23 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>The screen rectangle to record, or null when the selection was canceled.</summary>
-    private Rectangle? SelectRecordingArea(bool repeatLast)
+    /// <summary>The screen area to record, or null when the selection was canceled.</summary>
+    private CaptureArea? SelectRecordingArea(bool repeatLast)
     {
         Rectangle virtualScreen = ScreenCapture.VirtualScreen;
-        if (repeatLast && _settings.LastCapture is { } last)
-        {
-            Rectangle r = Rectangle.Intersect(last.ToRectangle(), virtualScreen);
-            if (r.Width > 0 && r.Height > 0)
-                return r;
-        }
+        if (repeatLast && GetLastArea() is { } last)
+            return last;
 
         if (_settings.Mode == CaptureMode.Fullscreen)
-            return Screen.FromPoint(Cursor.Position).Bounds; // one monitor: the one with the mouse
+            return new CaptureArea(Screen.FromPoint(Cursor.Position).Bounds); // one monitor: the one with the mouse
+        if (_settings.Mode == CaptureMode.Monitor)
+            return GetMonitorArea();
 
         using var snapshot = ScreenCapture.Capture(virtualScreen, includeCursor: false);
         if (SelectArea(snapshot, virtualScreen) is not { } selected)
             return null;
         selected.Intersect(virtualScreen);
-        return selected.Width > 0 && selected.Height > 0 ? selected : null;
+        return selected.Width > 0 && selected.Height > 0 ? new CaptureArea(selected) : null;
     }
 
     /// <summary>Returns a new bitmap with the Border effect applied (or an unchanged copy).</summary>
@@ -668,22 +761,24 @@ public partial class MainForm : Form
             : new Bitmap(source);
 
     /// <summary>Captures according to the current Selection mode. Returns (null, _) when canceled.</summary>
-    private (Bitmap? Image, Rectangle Area) AcquireImage(bool repeatLast)
+    private (Bitmap? Image, CaptureArea Area) AcquireImage(bool repeatLast)
     {
         Rectangle virtualScreen = ScreenCapture.VirtualScreen;
         bool cursor = _settings.CaptureCursor;
 
-        if (repeatLast && _settings.LastCapture is { } last)
-        {
-            Rectangle r = Rectangle.Intersect(last.ToRectangle(), virtualScreen);
-            if (r.Width > 0 && r.Height > 0)
-                return (ScreenCapture.Capture(r, cursor), r);
-        }
+        if (repeatLast && GetLastArea() is { } last)
+            return (ScreenCapture.Capture(last, cursor), last);
 
         switch (_settings.Mode)
         {
             case CaptureMode.Fullscreen:
-                return (ScreenCapture.Capture(virtualScreen, cursor), virtualScreen);
+                return (ScreenCapture.Capture(virtualScreen, cursor), new CaptureArea(virtualScreen));
+
+            case CaptureMode.Monitor:
+            {
+                CaptureArea monitors = GetMonitorArea();
+                return (ScreenCapture.Capture(monitors, cursor), monitors);
+            }
 
             case CaptureMode.Window:
             case CaptureMode.Region:
@@ -691,15 +786,15 @@ public partial class MainForm : Form
             {
                 using var snapshot = ScreenCapture.Capture(virtualScreen, cursor);
                 if (SelectArea(snapshot, virtualScreen) is not { } selected)
-                    return (null, Rectangle.Empty);
+                    return (null, new CaptureArea(Rectangle.Empty));
 
                 Rectangle relative = selected;
                 relative.Offset(-virtualScreen.X, -virtualScreen.Y);
                 relative.Intersect(new Rectangle(Point.Empty, snapshot.Size));
                 if (relative.Width <= 0 || relative.Height <= 0)
-                    return (null, Rectangle.Empty);
+                    return (null, new CaptureArea(Rectangle.Empty));
 
-                return (ScreenCapture.Crop(snapshot, relative), selected);
+                return (ScreenCapture.Crop(snapshot, relative), new CaptureArea(selected));
             }
         }
     }
@@ -980,6 +1075,7 @@ public partial class MainForm : Form
     {
         _updateLifetime.Cancel();
         _updateLifetime.Dispose();
+        _monitorLabels.Dispose();
         base.OnFormClosed(e);
     }
 

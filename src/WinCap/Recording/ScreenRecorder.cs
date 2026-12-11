@@ -10,7 +10,11 @@ internal sealed record RecordingOptions(
     bool CaptureCursor,
     bool Microphone,
     bool SystemAudio,
-    int FramesPerSecond = 60);
+    int FramesPerSecond = 60)
+{
+    /// <summary>Screen rectangles inside <see cref="Area"/> that must stay black (monitors that were not chosen).</summary>
+    public IReadOnlyList<Rectangle> Hidden { get; init; } = [];
+}
 
 /// <summary>Delivers the video frames of a recording.</summary>
 internal interface IFrameSource : IDisposable
@@ -168,7 +172,7 @@ internal sealed class ScreenRecorder
             _warnings.Add("GPU recording failed before, used GDI");
             return false;
         }
-        if (GpuFrameSource.FindMonitor(_options.Area) is not { } monitor)
+        if (_options.Hidden.Count > 0 || GpuFrameSource.FindMonitor(_options.Area) is not { } monitor)
         {
             _warnings.Add("area spans several monitors, used GDI");
             return false;
@@ -201,7 +205,7 @@ internal sealed class ScreenRecorder
     private void BeginGdi()
     {
         _framesPerSecond = Math.Min(_options.FramesPerSecond, MaxGdiFramesPerSecond);
-        _source = new GdiFrameSource(_options.Area, _videoSize, _options.CaptureCursor);
+        _source = new GdiFrameSource(_options.Area, _options.Hidden, _videoSize, _options.CaptureCursor);
 
         // Hardware encoders are faster, but some reject the setup: fall back to the software encoder.
         try

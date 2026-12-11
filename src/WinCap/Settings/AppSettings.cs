@@ -9,6 +9,8 @@ public enum CaptureMode
     Region,
     Window,
     Fullscreen,
+    /// <summary>The monitors in <see cref="AppSettings.SelectedMonitors"/>.</summary>
+    Monitor,
 }
 
 /// <summary>What "Copy ... to clipboard" puts on the clipboard after a capture.</summary>
@@ -21,6 +23,9 @@ public enum ClipboardContent
 /// <summary>Screen rectangle (virtual-screen pixel coordinates) of the last capture.</summary>
 public sealed record CaptureRect(int X, int Y, int Width, int Height)
 {
+    /// <summary>Parts that are blacked out: monitors inside the rectangle that were not chosen.</summary>
+    public List<CaptureRect>? Hidden { get; init; }
+
     public Rectangle ToRectangle() => new(X, Y, Width, Height);
 
     public static CaptureRect From(Rectangle r) => new(r.X, r.Y, r.Width, r.Height);
@@ -58,6 +63,8 @@ public sealed class AppSettings
 
     // ---- Capture options (main window) ----
     public CaptureMode Mode { get; set; } = CaptureMode.Region;
+    /// <summary>Monitor mode: device names (\\.\DISPLAY1, ...) of the monitors to capture.</summary>
+    public List<string> SelectedMonitors { get; set; } = [];
     /// <summary>Window mode: cut off the transparent (shadow) margin of layered windows.</summary>
     public bool TrimWindowMargins { get; set; } = true;
     public bool BorderEnabled { get; set; } = true;
@@ -103,6 +110,7 @@ public sealed class AppSettings
     {
         var d = new AppSettings();
         Mode = d.Mode;
+        SelectedMonitors = d.SelectedMonitors;
         TrimWindowMargins = d.TrimWindowMargins;
         BorderEnabled = d.BorderEnabled;
         BorderColor = d.BorderColor;
@@ -158,6 +166,7 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(SaveFolder)) SaveFolder = DefaultSaveFolder;
         if (string.IsNullOrWhiteSpace(EditorPath)) EditorPath = DefaultEditor;
         if (string.IsNullOrWhiteSpace(ImageFormat)) ImageFormat = "PNG";
+        SelectedMonitors ??= [];
         if (!Enum.IsDefined(Mode)) Mode = CaptureMode.Region;
         if (!Enum.IsDefined(ClipboardContent)) ClipboardContent = ClipboardContent.Image;
         if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;

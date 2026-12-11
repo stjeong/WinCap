@@ -25,7 +25,7 @@
 
     <Product>WinCap</Product>
     <AssemblyTitle>WinCap - Screen Capture</AssemblyTitle>
-    <Version>1.0.9</Version>
+    <Version>1.0.10</Version>
   </PropertyGroup>
 
   <ItemGroup>

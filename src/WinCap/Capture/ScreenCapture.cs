@@ -11,6 +11,19 @@ internal static class ScreenCapture
     /// <summary>Bounding rectangle of all monitors.</summary>
     public static Rectangle VirtualScreen => SystemInformation.VirtualScreen;
 
+    /// <summary>Captures the given area; its hidden parts are black.</summary>
+    public static Bitmap Capture(CaptureArea area, bool includeCursor)
+    {
+        Bitmap bmp = Capture(area.Bounds, includeCursor);
+        if (area.Hidden.Count > 0)
+        {
+            using var g = Graphics.FromImage(bmp);
+            foreach (Rectangle r in area.Hidden)
+                g.FillRectangle(Brushes.Black, r.X - area.Bounds.X, r.Y - area.Bounds.Y, r.Width, r.Height);
+        }
+        return bmp;
+    }
+
     /// <summary>Captures the given screen rectangle.</summary>
     public static Bitmap Capture(Rectangle bounds, bool includeCursor)
     {
