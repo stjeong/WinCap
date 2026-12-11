@@ -120,6 +120,18 @@ internal sealed class ScreenRecorder
     /// <summary>Set when the recording ended because the area stayed unchanged; call <see cref="StopAsync"/>.</summary>
     public bool AutoStopped => _autoStopped;
 
+    /// <summary>
+    /// The settings in use, e.g. "60 fps, Standard, H.264". They can differ from the chosen ones when the
+    /// PC can't use those (GDI: at most 30 fps; no encoder for the codec: H.264).
+    /// </summary>
+    public string SettingsText => $"{_framesPerSecond} fps, {QualityName(_options.Quality)}, {CodecName(_codec)}";
+
+    /// <summary>The sound of this input was chosen to be recorded.</summary>
+    public bool IsRequested(AudioInput input) => input == AudioInput.Microphone ? _options.Microphone : _options.SystemAudio;
+
+    /// <summary>Loudest sample (0..1) recorded from the input since the last call; null when it is not being recorded.</summary>
+    public float? TakePeak(AudioInput input) => _mixer?.TakePeak(input);
+
     public bool HasAudio => _audioStream >= 0;
 
     /// <summary>Notes about sources that could not be recorded (e.g. no microphone).</summary>
@@ -273,6 +285,13 @@ internal sealed class ScreenRecorder
             yield return _options.Codec;
         yield return VideoCodec.H264;
     }
+
+    private static string QualityName(VideoQuality quality) => quality switch
+    {
+        VideoQuality.High => "High quality",
+        VideoQuality.Small => "Small file",
+        _ => "Standard",
+    };
 
     public static string CodecName(VideoCodec codec) => codec switch
     {

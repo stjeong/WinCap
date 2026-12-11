@@ -4,6 +4,13 @@ using NAudio.Wave.SampleProviders;
 
 namespace WinCap.Recording;
 
+/// <summary>The two things whose sound can be recorded.</summary>
+internal enum AudioInput
+{
+    Microphone,
+    SystemAudio,
+}
+
 /// <summary>
 /// Captures the default microphone and/or the system audio (WASAPI loopback of the default output
 /// device) and mixes them into one 48 kHz stereo stream that is read on a fixed clock.
@@ -37,12 +44,12 @@ internal sealed class AudioMixer : IDisposable
 
         using var devices = new MMDeviceEnumerator();
         if (systemAudio)
-            TryAdd(devices, "system audio", DataFlow.Render, b => b.WithLoopbackCapture());
+            TryAdd(devices, AudioInput.SystemAudio, DataFlow.Render, b => b.WithLoopbackCapture());
         if (microphone)
-            TryAdd(devices, "microphone", DataFlow.Capture, b => b);
+            TryAdd(devices, AudioInput.Microphone, DataFlow.Capture, b => b);
     }
 
-    private void TryAdd(MMDeviceEnumerator devices, string name, DataFlow flow, Func<WasapiRecorderBuilder, WasapiRecorderBuilder> configure)
+    private void TryAdd(MMDeviceEnumerator devices, AudioInput input, DataFlow flow, Func<WasapiRecorderBuilder, WasapiRecorderBuilder> configure)
     {
         WasapiRecorder? recorder = null;
         try
@@ -53,15 +60,27 @@ internal sealed class AudioMixer : IDisposable
                 return;
             }
             recorder = configure(new WasapiRecorderBuilder().WithDevice(device).WithSharedMode()).Build();
-            var source = new Source(name, recorder);
+            var source = new Source(input, recorder);
             _mixer.AddMixerInput(source.Output);
             _sources.Add(source);
         }
         catch (Exception ex)
         {
             recorder?.Dispose();
-            _warnings.Add($"{name} not recorded ({ex.Message.TrimEnd('.')})");
+            _warnings.Add($"{DisplayName(input)} not recorded ({ex.Message.TrimEnd('.')})");
         }
+    }
+
+    private static string DisplayName(AudioInput input) => input == AudioInput.Microphone ? "microphone" : "system audio";
+
+    /// <summary>
+    /// The loudest sample (0..1) recorded from <paramref name="input"/> since the last call, or null when
+    /// it is not being captured (not chosen, could not be opened, or its device was removed).
+    /// </summary>
+    public float? TakePeak(AudioInput input)
+    {
+        Source? source = _sources.Find(s => s.Input == input);
+        return source is { IsCapturing: true } ? source.Meter.TakePeak() : null;
     }
 
     public void Start()
@@ -75,7 +94,7 @@ internal sealed class AudioMixer : IDisposable
             catch (Exception ex)
             {
                 // e.g. microphone access denied in Windows privacy settings
-                _warnings.Add($"{_sources[i].Name} not recorded ({ex.Message.TrimEnd('.')})");
+                _warnings.Add($"{DisplayName(_sources[i].Input)} not recorded ({ex.Message.TrimEnd('.')})");
                 _mixer.RemoveMixerInput(_sources[i].Output);
                 _sources[i].Dispose();
                 _sources.RemoveAt(i);
@@ -120,14 +139,16 @@ internal sealed class AudioMixer : IDisposable
         private readonly WasapiRecorder _capture;
         private byte[] _silence = [];
 
-        public string Name { get; }
+        public AudioInput Input { get; }
         public BufferedWaveProvider Buffer { get; }
-        public ISampleProvider Output { get; }
+        public PeakMeter Meter { get; }
+        public ISampleProvider Output => Meter;
+        public bool IsCapturing => _capture.CaptureState is CaptureState.Starting or CaptureState.Capturing;
 
-        public Source(string name, WasapiRecorder capture)
+        public Source(AudioInput input, WasapiRecorder capture)
         {
             _capture = capture;
-            Name = name;
+            Input = input;
 
             WaveFormat format = Normalize(capture.WaveFormat);
             Buffer = new BufferedWaveProvider(format, TimeSpan.FromSeconds(2))
@@ -146,7 +167,7 @@ internal sealed class AudioMixer : IDisposable
             };
             if (format.SampleRate != SampleRate)
                 samples = new WdlResamplingSampleProvider(samples, SampleRate);
-            Output = samples;
+            Meter = new PeakMeter(samples);
         }
 
         public void Start() => _capture.StartRecording();
@@ -200,6 +221,34 @@ internal sealed class AudioMixer : IDisposable
                 // already stopped / device removed
             }
             _capture.Dispose();
+        }
+    }
+
+    /// <summary>Passes the samples on and remembers the loudest one.</summary>
+    private sealed class PeakMeter(ISampleProvider source) : ISampleProvider
+    {
+        private readonly object _lock = new();
+        private float _peak;
+
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(Span<float> buffer)
+        {
+            int read = source.Read(buffer);
+            float peak = 0;
+            foreach (float v in buffer[..read]) peak = Math.Max(peak, Math.Abs(v));
+            lock (_lock) _peak = Math.Max(_peak, peak);
+            return read;
+        }
+
+        public float TakePeak()
+        {
+            lock (_lock)
+            {
+                float peak = _peak;
+                _peak = 0;
+                return peak;
+            }
         }
     }
 

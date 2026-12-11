@@ -6,8 +6,9 @@ using WinCap.Native;
 namespace WinCap.Recording;
 
 /// <summary>
-/// Small floating bar shown while recording: blinking dot, elapsed time, the auto stop
-/// check box and a Stop button with its hotkey.
+/// Small floating bar shown while recording. First row: blinking dot, elapsed time, the auto stop
+/// check box and a Stop button with its hotkey. Second row: microphone and system audio with their
+/// levels, and the video settings in use.
 /// It is excluded from screen capture, so it never appears in the video even inside the area.
 /// Drag it anywhere except the button and the check box to move it.
 /// </summary>
@@ -16,14 +17,28 @@ internal sealed class RecordingToolbar : Form
     private const string StopText = "Stop";
     private const TextFormatFlags TextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
 
+    // Audio indicator, in 96 DPI pixels
+    private const int AudioTextLeft = 19;
+    private const int MeterBars = 5;
+    private const int MeterWidth = MeterBars * 5 - 2;
+
     private static readonly Color RecordRed = Color.FromArgb(240, 72, 72);
 
     private readonly ScreenRecorder _recorder;
     private readonly string? _stopHotkey;
     private readonly string _autoStopText;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 200 };
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 100 };
+    private readonly ToolTip _toolTip = new();
+    private readonly AudioIndicator[] _audio =
+    [
+        new(AudioInput.Microphone, "Mic", "Microphone", "\uE720", "\uEC54"),
+        new(AudioInput.SystemAudio, "System", "System audio", "\uE767", "\uE74F"),
+    ];
+    private AudioIndicator? _toolTipShown;
     private Font _timeFont;
     private Font _buttonFont;
+    private Font _iconFont;
+    private Rectangle _settingsBounds;
     private Rectangle _autoStopBounds;
     private Rectangle _stopBounds;
     private bool _autoStopHover;
@@ -53,11 +68,14 @@ internal sealed class RecordingToolbar : Form
         Text = "WinCap Recording";
         _timeFont = new Font("Segoe UI Semibold", 14F, GraphicsUnit.Pixel);
         _buttonFont = new Font("Segoe UI", 12F, GraphicsUnit.Pixel);
+        _iconFont = new Font(Theme.IconFont, 14F, GraphicsUnit.Pixel);
+        UpdateAudio();
         ApplyDpi(DeviceDpi);
 
         _timer.Tick += (_, _) =>
         {
             if (_recorder.Error != null || _recorder.AutoStopped) RequestStop();
+            UpdateAudio();
             Invalidate();
         };
     }
@@ -113,6 +131,8 @@ internal sealed class RecordingToolbar : Form
         // Pixel-sized fonts scaled by hand: independent of the form's own DPI handling.
         _timeFont.Dispose();
         _buttonFont.Dispose();
+        _iconFont.Dispose();
+        _iconFont = new Font(Theme.IconFont, 14F * factor, GraphicsUnit.Pixel);
         _timeFont = new Font("Segoe UI Semibold", 14F * factor, GraphicsUnit.Pixel);
         _buttonFont = new Font("Segoe UI", 12F * factor, GraphicsUnit.Pixel);
 
@@ -120,10 +140,69 @@ internal sealed class RecordingToolbar : Form
         // The button is as wide as its text: square, "Stop", hotkey.
         int stopWidth = S(26) + TextWidth(StopText) + S(10);
         if (_stopHotkey != null) stopWidth += S(8) + TextWidth(_stopHotkey);
+        int x = S(13);
+        foreach (AudioIndicator a in _audio)
+        {
+            int width = S(AudioTextLeft) + TextWidth(a.Label);
+            if (_recorder.IsRequested(a.Input)) width += S(6 + MeterWidth);
+            a.Bounds = new Rectangle(x, S(37), width, S(22));
+            x = a.Bounds.Right + S(14);
+        }
+        _settingsBounds = new Rectangle(x, S(37), TextWidth(_recorder.SettingsText), S(22));
         _autoStopBounds = new Rectangle(S(98), S(6), S(6) + S(14) + S(6) + TextWidth(_autoStopText) + S(8), S(28));
         _stopBounds = new Rectangle(_autoStopBounds.Right + S(6), S(6), stopWidth, S(28));
-        Size = new Size(_stopBounds.Right + S(6), S(40));
+        Size = new Size(Math.Max(_stopBounds.Right + S(6), _settingsBounds.Right + S(14)), S(64));
+        // Right-aligned below the Stop button
+        _settingsBounds.X = Width - S(14) - _settingsBounds.Width;
         Invalidate();
+    }
+
+    /// <summary>Reads the state and level of the microphone and the system audio.</summary>
+    private void UpdateAudio()
+    {
+        foreach (AudioIndicator a in _audio)
+        {
+            float? peak = _recorder.TakePeak(a.Input);
+            a.Recording = peak != null;
+            // -50 dB .. 0 dB as 0 .. 1; rises at once and falls slowly.
+            float level = peak > 0 ? Math.Clamp(1 + 20 * MathF.Log10(peak.Value) / 50, 0, 1) : 0;
+            a.Level = Math.Max(level, a.Level - 0.12f);
+        }
+    }
+
+    private void DrawAudio(Graphics g, AudioIndicator a, float factor)
+    {
+        int S(int v) => (int)Math.Round(v * factor);
+        bool requested = _recorder.IsRequested(a.Input);
+        Color color = a.Recording ? Theme.Accent : requested ? Theme.Warning : Theme.TextDim;
+        Rectangle r = a.Bounds;
+        TextRenderer.DrawText(g, a.Recording ? a.Glyph : a.OffGlyph, _iconFont, r, color, TextFlags);
+        r = Rectangle.FromLTRB(r.Left + S(AudioTextLeft), r.Top, r.Right, r.Bottom);
+        TextRenderer.DrawText(g, a.Label, _buttonFont, r, a.Recording ? Theme.Text : color, TextFlags);
+        if (!requested) return;
+
+        // Level: bars of rising height, lit from the left
+        int lit = (int)Math.Ceiling(a.Level * MeterBars);
+        int left = a.Bounds.Right - S(MeterWidth);
+        int bottom = a.Bounds.Top + (a.Bounds.Height + S(14)) / 2;
+        using var on = new SolidBrush(Theme.Accent);
+        using var off = new SolidBrush(Theme.RaisedSelected);
+        for (int i = 0; i < MeterBars; i++)
+        {
+            int height = S(4 + i * 10 / (MeterBars - 1));
+            g.FillRectangle(a.Recording && i < lit ? on : off, left + S(i * 5), bottom - height, S(3), height);
+        }
+    }
+
+    private void UpdateToolTip(Point location)
+    {
+        AudioIndicator? a = Array.Find(_audio, x => x.Bounds.Contains(location));
+        if (a == _toolTipShown) return;
+        _toolTipShown = a;
+        _toolTip.SetToolTip(this, a == null ? null
+            : a.Recording ? $"{a.Name} is being recorded"
+            : _recorder.IsRequested(a.Input) ? $"{a.Name} can't be recorded (no device, no access or disconnected)"
+            : $"{a.Name} is not recorded (off in the options)");
     }
 
     private int TextWidth(string text) => TextRenderer.MeasureText(text, _buttonFont, Size.Empty, TextFlags).Width;
@@ -144,10 +223,13 @@ internal sealed class RecordingToolbar : Form
         bool on = elapsed.Milliseconds < 600;
         int dot = S(10);
         using (var brush = new SolidBrush(on ? RecordRed : Color.FromArgb(110, RecordRed)))
-            g.FillEllipse(brush, S(14), (Height - dot) / 2, dot, dot);
+            g.FillEllipse(brush, S(14), _stopBounds.Top + (_stopBounds.Height - dot) / 2, dot, dot);
 
         string time = elapsed.TotalHours >= 1 ? elapsed.ToString(@"h\:mm\:ss") : elapsed.ToString(@"mm\:ss");
-        TextRenderer.DrawText(g, time, _timeFont, new Rectangle(S(32), 0, S(62), Height), Theme.Text, TextFlags);
+        TextRenderer.DrawText(g, time, _timeFont, new Rectangle(S(32), _stopBounds.Top, S(62), _stopBounds.Height), Theme.Text, TextFlags);
+
+        foreach (AudioIndicator a in _audio) DrawAudio(g, a, factor);
+        TextRenderer.DrawText(g, _recorder.SettingsText, _buttonFont, _settingsBounds, Theme.TextMuted, TextFlags);
 
         // Auto stop check box
         bool autoStop = _recorder.AutoStop;
@@ -204,6 +286,7 @@ internal sealed class RecordingToolbar : Form
     {
         base.OnMouseMove(e);
         SetHover(_stopBounds.Contains(e.Location), _autoStopBounds.Contains(e.Location));
+        UpdateToolTip(e.Location);
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -242,6 +325,19 @@ internal sealed class RecordingToolbar : Form
         NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, IntPtr.Zero);
     }
 
+    /// <summary>One sound input on the bar.</summary>
+    private sealed class AudioIndicator(AudioInput input, string label, string name, string glyph, string offGlyph)
+    {
+        public AudioInput Input => input;
+        public string Label => label;
+        public string Name => name;
+        public string Glyph => glyph;
+        public string OffGlyph => offGlyph;
+        public Rectangle Bounds;
+        public bool Recording;
+        public float Level;
+    }
+
     private void RequestStop()
     {
         if (_stopRaised) return;
@@ -273,8 +369,10 @@ internal sealed class RecordingToolbar : Form
         if (disposing)
         {
             _timer.Dispose();
+            _toolTip.Dispose();
             _timeFont.Dispose();
             _buttonFont.Dispose();
+            _iconFont.Dispose();
         }
         base.Dispose(disposing);
     }
