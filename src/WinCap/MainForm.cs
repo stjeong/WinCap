@@ -44,6 +44,7 @@ public partial class MainForm : Form
         toolTip.SetToolTip(tglVideoCursor, "Show the mouse pointer in the video");
         toolTip.SetToolTip(tglMicrophone, "Record the default microphone");
         toolTip.SetToolTip(tglSystemAudio, "Record what the computer plays (default output device)");
+        toolTip.SetToolTip(segFrameRate, "Video frames per second (60 needs GPU recording, otherwise 30 is used)");
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
@@ -153,6 +154,7 @@ public partial class MainForm : Form
             tglVideoCursor.Checked = _settings.VideoCaptureCursor;
             tglMicrophone.Checked = _settings.RecordMicrophone;
             tglSystemAudio.Checked = _settings.RecordSystemAudio;
+            segFrameRate.SelectedIndex = _settings.VideoFramesPerSecond == 30 ? 0 : 1;
             ApplyModeUi();
             mnuViewAlwaysOnTop.Checked = _settings.AlwaysOnTop;
             TopMost = _settings.AlwaysOnTop;
@@ -348,7 +350,7 @@ public partial class MainForm : Form
         {
             c.Visible = !video;
         }
-        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio })
+        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio, lblFrameRate, segFrameRate })
         {
             c.Visible = video;
         }
@@ -360,6 +362,13 @@ public partial class MainForm : Form
         toolTip.SetToolTip(btnCapture, video
             ? "Select an area and record it as an MP4 video"
             : "Select an area and capture it as an image");
+    }
+
+    private void segFrameRate_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi || segFrameRate.SelectedIndex < 0) return;
+        _settings.VideoFramesPerSecond = segFrameRate.SelectedIndex == 0 ? 30 : 60;
+        _settings.Save();
     }
 
     private void tglVideoCursor_CheckedChanged(object? sender, EventArgs e)
@@ -583,7 +592,7 @@ public partial class MainForm : Form
             _settings.LastCapture = CaptureRect.From(area);
             string path = NewCapturePath(".mp4");
             var options = new RecordingOptions(path, area, _settings.VideoCaptureCursor,
-                _settings.RecordMicrophone, _settings.RecordSystemAudio);
+                _settings.RecordMicrophone, _settings.RecordSystemAudio, _settings.VideoFramesPerSecond);
 
             ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
             _stopRecording = new TaskCompletionSource();
@@ -611,7 +620,7 @@ public partial class MainForm : Form
             notes.Add(result.HasAudio ? "with audio" : "no audio");
             notes.AddRange(result.Warnings);
             string duration = result.Duration.TotalHours >= 1 ? result.Duration.ToString(@"h\:mm\:ss") : result.Duration.ToString(@"m\:ss");
-            SetStatus($"Saved video {result.VideoSize.Width}×{result.VideoSize.Height}, {duration}: {result.Path} ({string.Join(", ", notes)})");
+            SetStatus($"Saved video {result.VideoSize.Width}×{result.VideoSize.Height}, {result.FramesPerSecond} fps, {duration}: {result.Path} ({string.Join(", ", notes)})");
             _settings.Save();
         }
         catch (Exception ex)

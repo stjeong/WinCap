@@ -76,6 +76,8 @@ public sealed class AppSettings
     public bool VideoCaptureCursor { get; set; } = true;
     public bool RecordMicrophone { get; set; }
     public bool RecordSystemAudio { get; set; } = true;
+    /// <summary>30 or 60. GDI recording (no GPU capture) is limited to 30.</summary>
+    public int VideoFramesPerSecond { get; set; } = 60;
 
     // ---- Hotkey (RegisterHotKey MOD_* flags + virtual key) ----
     public uint HotkeyModifiers { get; set; }
@@ -114,6 +116,7 @@ public sealed class AppSettings
         VideoCaptureCursor = d.VideoCaptureCursor;
         RecordMicrophone = d.RecordMicrophone;
         RecordSystemAudio = d.RecordSystemAudio;
+        VideoFramesPerSecond = d.VideoFramesPerSecond;
     }
 
     public static AppSettings Load()
@@ -157,6 +160,7 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(ImageFormat)) ImageFormat = "PNG";
         if (!Enum.IsDefined(Mode)) Mode = CaptureMode.Region;
         if (!Enum.IsDefined(ClipboardContent)) ClipboardContent = ClipboardContent.Image;
+        if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
         BorderThickness = Math.Clamp(BorderThickness, MinBorder, MaxBorder);
     }

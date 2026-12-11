@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using WinCap.Native;
 
 namespace WinCap.Recording;
 
@@ -11,16 +10,33 @@ internal sealed record RecordingOptions(
     bool CaptureCursor,
     bool Microphone,
     bool SystemAudio,
-    int FramesPerSecond = 30);
+    int FramesPerSecond = 60);
+
+/// <summary>Delivers the video frames of a recording.</summary>
+internal interface IFrameSource : IDisposable
+{
+    /// <summary>Media Foundation subtype of the samples.</summary>
+    Guid InputFormat { get; }
+
+    /// <summary>Set when the samples are Direct3D textures.</summary>
+    IMFDXGIDeviceManager? DeviceManager { get; }
+
+    /// <summary>The current screen content (capture thread), or null to leave this frame out.</summary>
+    IMFSample? CaptureFrame(long time, long duration);
+
+    /// <summary>Stops capturing (capture thread). Samples still held by the encoder stay valid until Dispose.</summary>
+    void EndCapture();
+}
 
 /// <summary>Outcome of a finished recording.</summary>
-internal sealed record RecordingResult(string Path, TimeSpan Duration, Size VideoSize, bool HasAudio, IReadOnlyList<string> Warnings);
+internal sealed record RecordingResult(string Path, TimeSpan Duration, Size VideoSize, int FramesPerSecond, bool HasAudio, IReadOnlyList<string> Warnings);
 
 /// <summary>
 /// Records a screen rectangle to an MP4 file (H.264 video, AAC audio) with the Media Foundation
-/// Sink Writer. Frames are grabbed with GDI from the composed desktop on a timer thread; audio is
-/// the microphone and/or system audio mixed by <see cref="AudioMixer"/> on a second thread.
-/// Both use the same clock, so they stay in sync.
+/// Sink Writer. Frames come from <see cref="GpuFrameSource"/> (Windows.Graphics.Capture, stays in GPU
+/// memory up to the hardware encoder) or, when that is not possible, from <see cref="GdiFrameSource"/>.
+/// They are taken on a timer thread; audio is the microphone and/or system audio mixed by
+/// <see cref="AudioMixer"/> on a second thread. Both use the same clock, so they stay in sync.
 /// </summary>
 internal sealed class ScreenRecorder
 {
@@ -29,6 +45,10 @@ internal sealed class ScreenRecorder
     private const int MaxShortSide = 2304;
     private const int MinSide = 16;
     private const long TicksPerSecond = 10_000_000; // Media Foundation time unit: 100 ns
+    private const int MaxGdiFramesPerSecond = 30;
+
+    /// <summary>GPU recording broke while running: use GDI for the rest of this session.</summary>
+    private static volatile bool s_gpuFailed;
 
     private readonly RecordingOptions _options;
     private readonly Size _videoSize;
@@ -36,6 +56,8 @@ internal sealed class ScreenRecorder
     private readonly object _writeLock = new();
     private readonly Stopwatch _clock = new();
 
+    private IFrameSource? _source;
+    private int _framesPerSecond;
     private IMFSinkWriter? _writer;
     private int _videoStream;
     private int _audioStream = -1;
@@ -112,16 +134,8 @@ internal sealed class ScreenRecorder
                 }
             }
 
-            // Hardware encoders are faster, but some reject the setup: fall back to the software encoder.
-            try
-            {
-                _writer = CreateWriter(hardware: true);
-            }
-            catch
-            {
-                TryDelete(_options.Path);
-                _writer = CreateWriter(hardware: false);
-            }
+            if (!TryBeginGpu())
+                BeginGdi();
 
             _mixer?.ClearBuffers();
             _clock.Start();
@@ -138,15 +152,73 @@ internal sealed class ScreenRecorder
         {
             _mixer?.Dispose();
             MF.Release(_writer);
+            _source?.Dispose();
             TryDelete(_options.Path);
             MF.Shutdown();
             throw;
         }
     }
 
+    /// <summary>Sets up Windows.Graphics.Capture with a hardware encoder; false when this PC or area can't use it.</summary>
+    private bool TryBeginGpu()
+    {
+        if (!GpuFrameSource.IsSupported) return false;
+        if (s_gpuFailed)
+        {
+            _warnings.Add("GPU recording failed before, used GDI");
+            return false;
+        }
+        if (GpuFrameSource.FindMonitor(_options.Area) is not { } monitor)
+        {
+            _warnings.Add("area spans several monitors, used GDI");
+            return false;
+        }
+
+        _framesPerSecond = _options.FramesPerSecond;
+        Exception? error = null;
+        foreach (int adapter in GpuFrameSource.GetAdapters(monitor))
+        {
+            try
+            {
+                _source = new GpuFrameSource(adapter, monitor, _options.Area, _videoSize, _options.CaptureCursor, _framesPerSecond);
+                _writer = CreateWriter(hardware: true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+                _source?.EndCapture();
+                _source?.Dispose();
+                _source = null;
+                TryDelete(_options.Path);
+            }
+        }
+        Debug.WriteLine($"GPU recording is not available: {error}");
+        _warnings.Add("GPU recording not available, used GDI");
+        return false;
+    }
+
+    private void BeginGdi()
+    {
+        _framesPerSecond = Math.Min(_options.FramesPerSecond, MaxGdiFramesPerSecond);
+        _source = new GdiFrameSource(_options.Area, _videoSize, _options.CaptureCursor);
+
+        // Hardware encoders are faster, but some reject the setup: fall back to the software encoder.
+        try
+        {
+            _writer = CreateWriter(hardware: true);
+        }
+        catch
+        {
+            TryDelete(_options.Path);
+            _writer = CreateWriter(hardware: false);
+        }
+    }
+
     private IMFSinkWriter CreateWriter(bool hardware)
     {
-        IMFAttributes attributes = MF.CreateAttributes(2);
+        _audioStream = -1;
+        IMFAttributes attributes = MF.CreateAttributes(4);
         IMFSinkWriter? writer = null;
         try
         {
@@ -155,6 +227,18 @@ internal sealed class ScreenRecorder
             key = MF.TRANSCODE_CONTAINERTYPE;
             Guid mp4 = MF.TranscodeContainerType_MPEG4;
             attributes.SetGUID(ref key, ref mp4);
+
+            if (_source!.DeviceManager is { } manager)
+            {
+                // Textures go to the encoder without a copy. Its limited sample pool holds the rate
+                // back instead of a blocking WriteSample, which would also block the audio thread.
+                key = MF.SINK_WRITER_DISABLE_THROTTLING;
+                attributes.SetUINT32(ref key, 1);
+                key = MF.SINK_WRITER_D3D_MANAGER;
+                IntPtr unknown = Marshal.GetIUnknownForObject(manager);
+                attributes.SetUnknown(ref key, unknown);
+                Marshal.Release(unknown);
+            }
 
             writer = MF.CreateSinkWriter(_options.Path, attributes);
             AddVideoStream(writer);
@@ -176,10 +260,10 @@ internal sealed class ScreenRecorder
 
     private void AddVideoStream(IMFSinkWriter writer)
     {
-        int fps = _options.FramesPerSecond;
+        int fps = _framesPerSecond;
         long frameSize = MF.Pack(_videoSize.Width, _videoSize.Height);
         // Screen content (text, sharp edges) needs a generous bitrate.
-        int bitrate = (int)Math.Clamp((long)_videoSize.Width * _videoSize.Height * fps * 15 / 100, 2_000_000, 40_000_000);
+        int bitrate = (int)Math.Clamp((long)_videoSize.Width * _videoSize.Height * fps * 15 / 100, 2_000_000, 80_000_000);
 
         IMFMediaType output = MF.CreateMediaType();
         try
@@ -192,6 +276,7 @@ internal sealed class ScreenRecorder
             SetLong(output, MF.MT_FRAME_SIZE, frameSize);
             SetLong(output, MF.MT_FRAME_RATE, MF.Pack(fps, 1));
             SetLong(output, MF.MT_PIXEL_ASPECT_RATIO, MF.Pack(1, 1));
+            if (_source!.DeviceManager != null) SetBt709(output);
             writer.AddStream(output, out _videoStream);
         }
         finally
@@ -203,12 +288,15 @@ internal sealed class ScreenRecorder
         try
         {
             SetGuid(input, MF.MT_MAJOR_TYPE, MF.MediaType_Video);
-            SetGuid(input, MF.MT_SUBTYPE, MF.VideoFormat_RGB32);
+            SetGuid(input, MF.MT_SUBTYPE, _source.InputFormat);
             SetInt(input, MF.MT_INTERLACE_MODE, MF.VideoInterlace_Progressive);
             SetLong(input, MF.MT_FRAME_SIZE, frameSize);
             SetLong(input, MF.MT_FRAME_RATE, MF.Pack(fps, 1));
             SetLong(input, MF.MT_PIXEL_ASPECT_RATIO, MF.Pack(1, 1));
-            SetInt(input, MF.MT_DEFAULT_STRIDE, _videoSize.Width * 4); // top-down rows
+            if (_source.DeviceManager != null)
+                SetBt709(input);
+            else
+                SetInt(input, MF.MT_DEFAULT_STRIDE, _videoSize.Width * 4); // top-down rows
             writer.SetInputMediaType(_videoStream, input, null);
         }
         finally
@@ -259,6 +347,15 @@ internal sealed class ScreenRecorder
         }
     }
 
+    /// <summary>Marks the color space <see cref="GpuFrameSource"/> converts to, so players decode the right colors.</summary>
+    private static void SetBt709(IMFMediaType type)
+    {
+        SetInt(type, MF.MT_YUV_MATRIX, MF.VideoTransferMatrix_BT709);
+        SetInt(type, MF.MT_VIDEO_PRIMARIES, MF.VideoPrimaries_BT709);
+        SetInt(type, MF.MT_TRANSFER_FUNCTION, MF.VideoTransFunc_709);
+        SetInt(type, MF.MT_VIDEO_NOMINAL_RANGE, MF.NominalRange_16_235);
+    }
+
     private static void SetGuid(IMFMediaType type, Guid key, Guid value) => type.SetGUID(ref key, ref value);
     private static void SetInt(IMFMediaType type, Guid key, int value) => type.SetUINT32(ref key, value);
     private static void SetLong(IMFMediaType type, Guid key, long value) => type.SetUINT64(ref key, value);
@@ -269,50 +366,25 @@ internal sealed class ScreenRecorder
     //  Video
     // ------------------------------------------------------------------
 
-    private unsafe void VideoLoop()
+    private void VideoLoop()
     {
-        long interval = TicksPerSecond / _options.FramesPerSecond;
-        Rectangle area = _options.Area;
-        int width = _videoSize.Width, height = _videoSize.Height;
-        int length = width * height * 4;
-        bool scaled = width != area.Width || height != area.Height;
-        double scale = (double)width / area.Width;
+        int fps = _framesPerSecond;
+        long interval = TicksPerSecond / fps;
+        long lastSlot = -1;
 
         timeBeginPeriod(1); // 1 ms sleep resolution for an even frame rate
-        IntPtr screenDc = GetDC(IntPtr.Zero);
-        IntPtr memDc = CreateCompatibleDC(screenDc);
-        var bmi = new BITMAPINFOHEADER
-        {
-            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
-            biWidth = width,
-            biHeight = -height, // top-down
-            biPlanes = 1,
-            biBitCount = 32,
-        };
-        IntPtr dib = CreateDIBSection(screenDc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
-        IntPtr oldBitmap = SelectObject(memDc, dib);
-        if (scaled) SetStretchBltMode(memDc, HALFTONE);
-        var cursor = new CursorPainter();
-        long last = -1;
         try
         {
-            if (dib == IntPtr.Zero || bits == IntPtr.Zero)
-                throw new InvalidOperationException("Could not allocate the frame buffer.");
-
             while (!_stopRequested)
             {
-                long time = Now;
-                if (time <= last) time = last + 1;
+                // Frames sit on a fixed time grid. A slot that is missed is skipped, not queued.
+                long slot = Math.Max(Now * fps / TicksPerSecond, lastSlot + 1);
+                int waitMs = (int)((slot * TicksPerSecond / fps - Now) / 10_000);
+                if (waitMs > 0) Thread.Sleep(waitMs);
+                lastSlot = slot;
 
-                if (scaled)
-                    StretchBlt(memDc, 0, 0, width, height, screenDc, area.X, area.Y, area.Width, area.Height, SRCCOPY);
-                else
-                    BitBlt(memDc, 0, 0, width, height, screenDc, area.X, area.Y, SRCCOPY);
-                GdiFlush();
-                if (_options.CaptureCursor)
-                    cursor.Draw(memDc, area.Location, scale);
-
-                IMFSample sample = MF.CreateSample((void*)bits, length, time, interval);
+                IMFSample? sample = _source!.CaptureFrame(slot * TicksPerSecond / fps, interval);
+                if (sample == null) continue; // the encoder is behind: leave this frame out
                 try
                 {
                     lock (_writeLock) _writer!.WriteSample(_videoStream, sample);
@@ -322,25 +394,17 @@ internal sealed class ScreenRecorder
                     MF.Release(sample);
                 }
                 _framesWritten++;
-                last = time;
-
-                // Wait for the next frame slot (frames that are late are skipped, not queued).
-                long next = (Now / interval + 1) * interval;
-                int waitMs = (int)((next - Now) / 10_000);
-                if (waitMs > 0) Thread.Sleep(waitMs);
             }
         }
         catch (Exception ex)
         {
             _error = ex;
             _stopRequested = true;
+            if (_source is GpuFrameSource) s_gpuFailed = true; // the next recording uses GDI
         }
         finally
         {
-            SelectObject(memDc, oldBitmap);
-            if (dib != IntPtr.Zero) NativeMethods.DeleteObject(dib);
-            DeleteDC(memDc);
-            ReleaseDC(IntPtr.Zero, screenDc);
+            _source!.EndCapture();
             timeEndPeriod(1);
         }
     }
@@ -420,13 +484,18 @@ internal sealed class ScreenRecorder
         {
             MF.Release(_writer);
             _writer = null;
+            _source?.Dispose();
+            _source = null;
             MF.Shutdown();
             if (!saved) TryDelete(_options.Path);
         }
 
         if (_error != null)
             _warnings.Add($"recording stopped early ({_error.Message.TrimEnd('.')})");
-        return new RecordingResult(_options.Path, _duration, _videoSize, HasAudio, _warnings);
+        double actualFps = _framesWritten / Math.Max(_duration.TotalSeconds, 0.001);
+        if (_duration.TotalSeconds >= 1 && actualFps < _framesPerSecond * 0.9)
+            _warnings.Add($"only {actualFps:0} of {_framesPerSecond} fps reached");
+        return new RecordingResult(_options.Path, _duration, _videoSize, _framesPerSecond, HasAudio, _warnings);
     }
 
     private static void TryDelete(string path)
@@ -442,96 +511,8 @@ internal sealed class ScreenRecorder
     }
 
     // ------------------------------------------------------------------
-    //  Cursor
+    //  winmm
     // ------------------------------------------------------------------
-
-    /// <summary>Draws the mouse cursor into a frame; caches the hotspot of the current cursor shape.</summary>
-    private sealed class CursorPainter
-    {
-        private IntPtr _cursor;
-        private Point _hotspot;
-
-        public void Draw(IntPtr hdc, Point origin, double scale)
-        {
-            var ci = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf<NativeMethods.CURSORINFO>() };
-            if (!NativeMethods.GetCursorInfo(ref ci) || (ci.flags & NativeMethods.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
-                return;
-
-            if (ci.hCursor != _cursor)
-            {
-                _cursor = ci.hCursor;
-                _hotspot = Point.Empty;
-                if (NativeMethods.GetIconInfo(ci.hCursor, out var ii))
-                {
-                    _hotspot = new Point(ii.xHotspot, ii.yHotspot);
-                    if (ii.hbmMask != IntPtr.Zero) NativeMethods.DeleteObject(ii.hbmMask);
-                    if (ii.hbmColor != IntPtr.Zero) NativeMethods.DeleteObject(ii.hbmColor);
-                }
-            }
-
-            int x = (int)Math.Round((ci.ptScreenPos.X - origin.X) * scale) - _hotspot.X;
-            int y = (int)Math.Round((ci.ptScreenPos.Y - origin.Y) * scale) - _hotspot.Y;
-            NativeMethods.DrawIconEx(hdc, x, y, ci.hCursor, 0, 0, 0, IntPtr.Zero, NativeMethods.DI_NORMAL);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    //  GDI / winmm
-    // ------------------------------------------------------------------
-
-    private const int SRCCOPY = 0x00CC0020;
-    private const int HALFTONE = 4;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BITMAPINFOHEADER
-    {
-        public int biSize;
-        public int biWidth;
-        public int biHeight;
-        public short biPlanes;
-        public short biBitCount;
-        public int biCompression;
-        public int biSizeImage;
-        public int biXPelsPerMeter;
-        public int biYPelsPerMeter;
-        public int biClrUsed;
-        public int biClrImportant;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteDC(IntPtr hdc);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest,
-        IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, int rop);
-
-    [DllImport("gdi32.dll")]
-    private static extern int SetStretchBltMode(IntPtr hdc, int mode);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GdiFlush();
 
     [DllImport("winmm.dll")]
     private static extern uint timeBeginPeriod(uint period);

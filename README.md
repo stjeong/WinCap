@@ -7,7 +7,7 @@ Windows용 가벼운 화면 캡처·녹화 도구입니다. 영역, 창, 전체 
 ## 주요 기능
 
 - **세 가지 캡처 방식:** 영역(Region), 창(Window), 전체 화면(Fullscreen)
-- **동영상 녹화:** 고른 영역을 MP4(H.264, 30fps)로 녹화. 마이크와 시스템 소리를 각각 켜고 끌 수 있고, 마우스 커서 포함 여부도 선택
+- **동영상 녹화:** 고른 영역을 MP4(H.264, 30/60fps)로 녹화. GPU에서 캡처와 인코딩을 처리해 CPU 부담이 적음. 마이크와 시스템 소리를 각각 켜고 끌 수 있고, 마우스 커서 포함 여부도 선택
 - **정밀한 영역 선택:** 돋보기, 픽셀 좌표와 색상 표시, 화살표 키로 1px 조정, `Shift`로 느린 마우스
 - **그림자 여백 자동 제거:** WPF, Electron 같은 창의 투명한 그림자 여백을 빼고 창 내용만 캡처
 - **고해상도 모니터 보정:** 125%, 175% 같은 배율의 모니터에서 캡처해도 100% 크기로 저장 (선택)
@@ -66,6 +66,7 @@ WinCap 창은 캡처하는 동안 잠시 숨겨지므로 결과물에 찍히지 
 | **Capture cursor** | 마우스 커서를 영상에 포함합니다. | 켜짐 |
 | **Record microphone** | 기본 마이크 소리를 녹음합니다. | 꺼짐 |
 | **Record system audio** | 컴퓨터에서 재생되는 소리(기본 출력 장치)를 녹음합니다. | 켜짐 |
+| **Frame rate** | 30fps 또는 60fps를 고릅니다. | 60fps |
 | **Time delay** | 영역을 고른 뒤, 지정한 초만큼 카운트다운하고 녹화를 시작합니다. | 꺼짐 (3초) |
 
 1. **Record**를 누르고 영역이나 창을 고릅니다. Fullscreen은 마우스가 있는 모니터 전체를 녹화합니다.
@@ -74,6 +75,10 @@ WinCap 창은 캡처하는 동안 잠시 숨겨지므로 결과물에 찍히지 
 
 - 마이크와 시스템 소리를 모두 켜면 하나의 오디오 트랙(AAC 48kHz 스테레오)으로 섞어서 저장합니다.
 - 마이크가 없거나 Windows 개인정보 설정에서 마이크 접근이 막혀 있으면, 소리 없이(또는 시스템 소리만) 녹화하고 상태바에 이유를 표시합니다.
+- 화면은 Windows.Graphics.Capture로 캡처하고, GPU 메모리에 둔 채 하드웨어 H.264 인코더로 넘깁니다. 다음 경우에는 GDI 방식(최대 30fps)으로 자동 전환하고 상태바에 이유를 표시합니다.
+  - 영역이 여러 모니터에 걸쳐 있을 때
+  - GPU 캡처나 인코더를 쓸 수 없을 때
+  - 앞선 GPU 녹화가 도중에 실패했을 때(WinCap을 다시 시작할 때까지)
 - 4096×2304보다 큰 영역은 H.264 인코더 한계 때문에 비율을 유지한 채 줄여서 녹화합니다.
 - Video 탭에서 단축키를 누르면 마지막 영역을 바로 녹화하고, 녹화 중에 다시 누르면 멈춥니다.
 
@@ -148,7 +153,7 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 dotnet build WinCap.sln -c Release -p:Platform=x64
 ```
 
-결과물은 `src\WinCap\bin\x64\Release\net9.0-windows\WinCap.exe`입니다. 전역 단축키는 한 프로그램만 등록할 수 있으므로 WinCap은 한 번에 하나만 실행됩니다.
+결과물은 `src\WinCap\bin\x64\Release\net9.0-windows10.0.26100.0\WinCap.exe`입니다. 전역 단축키는 한 프로그램만 등록할 수 있으므로 WinCap은 한 번에 하나만 실행됩니다.
 
 ## 배포 파일 만들기 (zip, MSIX)
 
@@ -185,7 +190,8 @@ pwsh packaging/package.ps1 -Version 1.0.0 -CertificatePath my.pfx -CertificatePa
 
 ## 알려진 제한
 
-- 동영상은 30fps 고정이고, 마이크와 소리 출력은 Windows 기본 장치를 사용합니다(장치 선택 없음).
+- 여러 모니터에 걸친 영역은 30fps까지만 녹화합니다.
+- 마이크와 소리 출력은 Windows 기본 장치를 사용합니다(장치 선택 없음).
 - 녹화 중 일시정지는 지원하지 않습니다.
 - 캡처 후 편집 기능은 없으며, 외부 편집기(기본: 그림판)를 사용합니다.
 - MSIX로 설치한 경우 Settings의 **Start WinCap when Windows starts**가 동작하지 않습니다. MSIX 앱은 레지스트리 쓰기가 앱 전용 공간으로 격리되기 때문입니다. 자동 실행이 필요하면 zip 버전을 쓰세요.
@@ -207,7 +213,8 @@ src/WinCap/
                              다크 메뉴 렌더러
   Dialogs/                   Settings, Border, Time Delay, Hotkey, Update 대화상자
   Hotkeys/                   단축키 입력과 표시
-  Recording/                 동영상 녹화: Media Foundation(MP4) 인코딩, 오디오 믹싱(NAudio),
+  Recording/                 동영상 녹화: 프레임 캡처(GPU: Windows.Graphics.Capture + Direct3D 11,
+                             대체: GDI), Media Foundation(MP4) 인코딩, 오디오 믹싱(NAudio),
                              녹화 툴바와 영역 테두리
   Native/                    Win32 P/Invoke, 시작 메뉴 프로그램(TinyExplorer, MyPlayer) 연동
   Settings/                  AppSettings(JSON 저장), 시작 프로그램 등록

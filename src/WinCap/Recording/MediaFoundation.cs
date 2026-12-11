@@ -2,7 +2,8 @@ using System.Runtime.InteropServices;
 
 namespace WinCap.Recording;
 
-// Minimal Media Foundation interop for the Sink Writer (MP4: H.264 video + AAC audio).
+// Minimal Media Foundation interop for the Sink Writer (MP4: H.264 video + AAC audio) and for
+// handing it Direct3D 11 textures.
 // IMFAttributes methods that are not used are declared without parameters: they only keep
 // the vtable slots in order and are never called.
 
@@ -33,7 +34,7 @@ internal interface IMFAttributes
     void SetGUID([In] ref Guid key, [In] ref Guid value);
     void SetString(); // not used: keeps the vtable layout
     void SetBlob(); // not used: keeps the vtable layout
-    void SetUnknown(); // not used: keeps the vtable layout
+    void SetUnknown([In] ref Guid key, IntPtr value);
     void LockStore(); // not used: keeps the vtable layout
     void UnlockStore(); // not used: keeps the vtable layout
     void GetCount(); // not used: keeps the vtable layout
@@ -68,7 +69,7 @@ internal interface IMFMediaType
     void SetGUID([In] ref Guid key, [In] ref Guid value);
     void SetString(); // not used: keeps the vtable layout
     void SetBlob(); // not used: keeps the vtable layout
-    void SetUnknown(); // not used: keeps the vtable layout
+    void SetUnknown([In] ref Guid key, IntPtr value);
     void LockStore(); // not used: keeps the vtable layout
     void UnlockStore(); // not used: keeps the vtable layout
     void GetCount(); // not used: keeps the vtable layout
@@ -104,7 +105,7 @@ internal interface IMFSample
     void SetGUID([In] ref Guid key, [In] ref Guid value);
     void SetString(); // not used: keeps the vtable layout
     void SetBlob(); // not used: keeps the vtable layout
-    void SetUnknown(); // not used: keeps the vtable layout
+    void SetUnknown([In] ref Guid key, IntPtr value);
     void LockStore(); // not used: keeps the vtable layout
     void UnlockStore(); // not used: keeps the vtable layout
     void GetCount(); // not used: keeps the vtable layout
@@ -117,7 +118,7 @@ internal interface IMFSample
     void GetSampleDuration(); // not used
     void SetSampleDuration(long duration);
     void GetBufferCount(); // not used
-    void GetBufferByIndex(); // not used
+    void GetBufferByIndex(int index, out IMFMediaBuffer buffer);
     void ConvertToContiguousBuffer(); // not used
     void AddBuffer(IMFMediaBuffer buffer);
 }
@@ -146,6 +147,33 @@ internal interface IMFSinkWriter
     void DoFinalize(); // IMFSinkWriter::Finalize
 }
 
+[ComImport, Guid("e7174cfa-1c9e-48b1-8866-626226bfc258"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMFDXGIBuffer
+{
+    void GetResource([In] ref Guid riid, out IntPtr resource);
+    void GetSubresourceIndex(out int index);
+}
+
+[ComImport, Guid("eb533d5d-2db6-40f8-97a9-494692014f07"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMFDXGIDeviceManager
+{
+    void CloseDeviceHandle(); // not used
+    void GetVideoService(); // not used
+    void LockDevice(); // not used
+    void OpenDeviceHandle(); // not used
+    void ResetDevice(IntPtr device, int resetToken);
+}
+
+[ComImport, Guid("545b3a48-3283-4f62-866f-a62d8f598f9f"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IMFVideoSampleAllocatorEx
+{
+    void SetDirectXManager(IMFDXGIDeviceManager manager);
+    void UninitializeSampleAllocator();
+    void InitializeSampleAllocator(); // not used
+    [PreserveSig] int AllocateSample(out IMFSample? sample);
+    void InitializeSampleAllocatorEx(int initialSamples, int maximumSamples, IMFAttributes attributes, IMFMediaType mediaType);
+}
+
 internal static class MF
 {
     private const int MF_VERSION = 0x00020070;
@@ -167,12 +195,20 @@ internal static class MF
     public static readonly Guid MT_AUDIO_AVG_BYTES_PER_SECOND = new("1aab75c8-cfef-451c-ab95-ac034b8e1731");
     public static readonly Guid MT_AUDIO_BLOCK_ALIGNMENT = new("322de230-9eeb-43bd-ab7a-ff412251541d");
     public static readonly Guid READWRITE_ENABLE_HARDWARE_TRANSFORMS = new("a634a91c-822b-41b9-a494-4de4643612b0");
+    public static readonly Guid SINK_WRITER_D3D_MANAGER = new("ec822da2-e1e9-4b29-a0d8-563c719f5269");
+    public static readonly Guid SINK_WRITER_DISABLE_THROTTLING = new("08b845d8-2b74-4afe-9d53-be16d2d5ae4f");
+    public static readonly Guid SA_D3D11_BINDFLAGS = new("eacf97ad-065c-4408-bee3-fdcbfd128be2");
+    public static readonly Guid MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
+    public static readonly Guid MT_VIDEO_PRIMARIES = new("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
+    public static readonly Guid MT_TRANSFER_FUNCTION = new("5fb0fce9-be5c-4935-a811-ec838f8eed93");
+    public static readonly Guid MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     public static readonly Guid TRANSCODE_CONTAINERTYPE = new("150ff23f-4abc-478b-ac4f-e1916fba1cca");
 
     // Values
     public static readonly Guid MediaType_Video = new("73646976-0000-0010-8000-00aa00389b71");
     public static readonly Guid MediaType_Audio = new("73647561-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormat_RGB32 = new("00000016-0000-0010-8000-00aa00389b71");
+    public static readonly Guid VideoFormat_NV12 = new("3231564e-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormat_H264 = new("34363248-0000-0010-8000-00aa00389b71");
     public static readonly Guid AudioFormat_PCM = new("00000001-0000-0010-8000-00aa00389b71");
     public static readonly Guid AudioFormat_AAC = new("00001610-0000-0010-8000-00aa00389b71");
@@ -180,6 +216,11 @@ internal static class MF
 
     public const int VideoInterlace_Progressive = 2;
     public const int H264Profile_High = 100;
+    public const int VideoTransferMatrix_BT709 = 1;
+    public const int VideoPrimaries_BT709 = 2;
+    public const int VideoTransFunc_709 = 5;
+    public const int NominalRange_16_235 = 2;
+    public const int E_SAMPLEALLOCATOR_EMPTY = unchecked((int)0xC00D4A3E);
 
     public static void Startup() => MFStartup(MF_VERSION, 0);
     public static void Shutdown() => MFShutdown();
@@ -200,6 +241,22 @@ internal static class MF
     {
         MFCreateSinkWriterFromURL(path, IntPtr.Zero, attributes, out var writer);
         return writer;
+    }
+
+    /// <summary>A device manager that shares <paramref name="device"/> (ID3D11Device) with the encoder.</summary>
+    public static IMFDXGIDeviceManager CreateDeviceManager(IntPtr device)
+    {
+        MFCreateDXGIDeviceManager(out int token, out var manager);
+        manager.ResetDevice(device, token);
+        return manager;
+    }
+
+    /// <summary>A pool of texture-backed samples; a sample returns to the pool when its last reference is released.</summary>
+    public static IMFVideoSampleAllocatorEx CreateVideoSampleAllocator()
+    {
+        Guid iid = typeof(IMFVideoSampleAllocatorEx).GUID;
+        MFCreateVideoSampleAllocatorEx(ref iid, out var allocator);
+        return allocator;
     }
 
     /// <summary>Creates a sample holding a copy of <paramref name="length"/> bytes at <paramref name="data"/>.</summary>
@@ -256,6 +313,12 @@ internal static class MF
 
     [DllImport("mfplat.dll", PreserveSig = false)]
     private static extern void MFCreateMemoryBuffer(int maxLength, out IMFMediaBuffer buffer);
+
+    [DllImport("mfplat.dll", PreserveSig = false)]
+    private static extern void MFCreateDXGIDeviceManager(out int resetToken, out IMFDXGIDeviceManager manager);
+
+    [DllImport("mfplat.dll", PreserveSig = false)]
+    private static extern void MFCreateVideoSampleAllocatorEx([In] ref Guid riid, out IMFVideoSampleAllocatorEx allocator);
 
     [DllImport("mfreadwrite.dll", PreserveSig = false)]
     private static extern void MFCreateSinkWriterFromURL([MarshalAs(UnmanagedType.LPWStr)] string url,

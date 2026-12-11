@@ -49,6 +49,8 @@ namespace WinCap
             segSelection = new SegmentedControl();
             chkTrimMargins = new CheckBox();
             lblEffects = new Label();
+            lblFrameRate = new Label();
+            segFrameRate = new SegmentedControl();
             segEffects = new SegmentedControl();
             btnEffectsSettings = new Button();
             pnlSeparatorV = new Panel();
@@ -222,6 +224,8 @@ namespace WinCap
             pnlBody.Controls.Add(chkTrimMargins);
             pnlBody.Controls.Add(lblEffects);
             pnlBody.Controls.Add(segEffects);
+            pnlBody.Controls.Add(lblFrameRate);
+            pnlBody.Controls.Add(segFrameRate);
             pnlBody.Controls.Add(btnEffectsSettings);
             pnlBody.Controls.Add(pnlSeparatorV);
             pnlBody.Controls.Add(lblOptionsCaption);
@@ -306,6 +310,27 @@ namespace WinCap
             segEffects.Size = new Size(150, 28);
             segEffects.TabIndex = 3;
             segEffects.SelectedIndexChanged += segEffects_SelectedIndexChanged;
+            //
+            // lblFrameRate (Video tab, in place of the effects)
+            //
+            lblFrameRate.AutoSize = true;
+            lblFrameRate.Font = new Font("Segoe UI", 9.75F);
+            lblFrameRate.ForeColor = Theme.TextMuted;
+            lblFrameRate.Location = new Point(18, 141);
+            lblFrameRate.Name = "lblFrameRate";
+            lblFrameRate.Text = "Frame rate";
+            lblFrameRate.Visible = false;
+            //
+            // segFrameRate
+            //
+            segFrameRate.Font = new Font("Segoe UI", 9F);
+            segFrameRate.Items = new string[] { "30 fps", "60 fps" };
+            segFrameRate.Location = new Point(102, 136);
+            segFrameRate.Name = "segFrameRate";
+            segFrameRate.Size = new Size(150, 28);
+            segFrameRate.TabIndex = 3;
+            segFrameRate.Visible = false;
+            segFrameRate.SelectedIndexChanged += segFrameRate_SelectedIndexChanged;
             //
             // btnEffectsSettings
             //
@@ -614,6 +639,8 @@ namespace WinCap
         private CheckBox chkTrimMargins;
         private Label lblEffects;
         private SegmentedControl segEffects;
+        private Label lblFrameRate;
+        private SegmentedControl segFrameRate;
         private Button btnEffectsSettings;
         private Panel pnlSeparatorV;
         private Label lblOptionsCaption;
