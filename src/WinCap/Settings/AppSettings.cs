@@ -20,6 +20,22 @@ public enum ClipboardContent
     FilePath,
 }
 
+/// <summary>Video compression of recordings. The newer ones need less space but are not playable everywhere.</summary>
+public enum VideoCodec
+{
+    H264,
+    Hevc,
+    Av1,
+}
+
+/// <summary>Bitrate of recordings.</summary>
+public enum VideoQuality
+{
+    High,
+    Standard,
+    Small,
+}
+
 /// <summary>Screen rectangle (virtual-screen pixel coordinates) of the last capture.</summary>
 public sealed record CaptureRect(int X, int Y, int Width, int Height)
 {
@@ -85,6 +101,9 @@ public sealed class AppSettings
     public bool RecordSystemAudio { get; set; } = true;
     /// <summary>30 or 60. GDI recording (no GPU capture) is limited to 30.</summary>
     public int VideoFramesPerSecond { get; set; } = 60;
+    public VideoQuality VideoQuality { get; set; } = VideoQuality.Standard;
+    /// <summary>H.264 is used instead when the PC has no encoder for the chosen codec.</summary>
+    public VideoCodec VideoCodec { get; set; } = VideoCodec.H264;
 
     // ---- Hotkey (RegisterHotKey MOD_* flags + virtual key) ----
     public uint HotkeyModifiers { get; set; }
@@ -125,6 +144,8 @@ public sealed class AppSettings
         RecordMicrophone = d.RecordMicrophone;
         RecordSystemAudio = d.RecordSystemAudio;
         VideoFramesPerSecond = d.VideoFramesPerSecond;
+        VideoQuality = d.VideoQuality;
+        VideoCodec = d.VideoCodec;
     }
 
     public static AppSettings Load()
@@ -169,6 +190,8 @@ public sealed class AppSettings
         SelectedMonitors ??= [];
         if (!Enum.IsDefined(Mode)) Mode = CaptureMode.Region;
         if (!Enum.IsDefined(ClipboardContent)) ClipboardContent = ClipboardContent.Image;
+        if (!Enum.IsDefined(VideoQuality)) VideoQuality = VideoQuality.Standard;
+        if (!Enum.IsDefined(VideoCodec)) VideoCodec = VideoCodec.H264;
         if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
         BorderThickness = Math.Clamp(BorderThickness, MinBorder, MaxBorder);

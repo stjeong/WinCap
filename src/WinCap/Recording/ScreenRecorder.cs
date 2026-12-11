@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using WinCap.Settings;
 
 namespace WinCap.Recording;
 
@@ -14,6 +15,9 @@ internal sealed record RecordingOptions(
 {
     /// <summary>Screen rectangles inside <see cref="Area"/> that must stay black (monitors that were not chosen).</summary>
     public IReadOnlyList<Rectangle> Hidden { get; init; } = [];
+
+    public VideoCodec Codec { get; init; } = VideoCodec.H264;
+    public VideoQuality Quality { get; init; } = VideoQuality.Standard;
 }
 
 /// <summary>Delivers the video frames of a recording.</summary>
@@ -33,10 +37,10 @@ internal interface IFrameSource : IDisposable
 }
 
 /// <summary>Outcome of a finished recording.</summary>
-internal sealed record RecordingResult(string Path, TimeSpan Duration, Size VideoSize, int FramesPerSecond, bool HasAudio, IReadOnlyList<string> Warnings);
+internal sealed record RecordingResult(string Path, TimeSpan Duration, Size VideoSize, int FramesPerSecond, VideoCodec Codec, bool HasAudio, IReadOnlyList<string> Warnings);
 
 /// <summary>
-/// Records a screen rectangle to an MP4 file (H.264 video, AAC audio) with the Media Foundation
+/// Records a screen rectangle to an MP4 file (H.264, HEVC or AV1 video, AAC audio) with the Media Foundation
 /// Sink Writer. Frames come from <see cref="GpuFrameSource"/> (Windows.Graphics.Capture, stays in GPU
 /// memory up to the hardware encoder) or, when that is not possible, from <see cref="GdiFrameSource"/>.
 /// They are taken on a timer thread; audio is the microphone and/or system audio mixed by
@@ -44,15 +48,19 @@ internal sealed record RecordingResult(string Path, TimeSpan Duration, Size Vide
 /// </summary>
 internal sealed class ScreenRecorder
 {
-    // Limits of the Windows H.264 encoder (landscape / portrait).
+    // Limits of the Windows H.264 encoder (landscape / portrait); used for every codec, so that H.264 can step in.
     private const int MaxLongSide = 4096;
     private const int MaxShortSide = 2304;
     private const int MinSide = 16;
     private const long TicksPerSecond = 10_000_000; // Media Foundation time unit: 100 ns
     private const int MaxGdiFramesPerSecond = 30;
+    private const int KeyFrameSeconds = 4;
 
     /// <summary>GPU recording broke while running: use GDI for the rest of this session.</summary>
     private static volatile bool s_gpuFailed;
+
+    /// <summary>Codecs whose encoder broke while recording: not tried again in this session.</summary>
+    private static readonly HashSet<VideoCodec> s_failedCodecs = [];
 
     private readonly RecordingOptions _options;
     private readonly Size _videoSize;
@@ -62,6 +70,7 @@ internal sealed class ScreenRecorder
 
     private IFrameSource? _source;
     private int _framesPerSecond;
+    private VideoCodec _codec;
     private IMFSinkWriter? _writer;
     private int _videoStream;
     private int _audioStream = -1;
@@ -140,6 +149,8 @@ internal sealed class ScreenRecorder
 
             if (!TryBeginGpu())
                 BeginGdi();
+            if (_codec != _options.Codec)
+                _warnings.Add($"{CodecName(_options.Codec)} encoder not available, used {CodecName(_codec)}");
 
             _mixer?.ClearBuffers();
             _clock.Start();
@@ -180,10 +191,13 @@ internal sealed class ScreenRecorder
 
         _framesPerSecond = _options.FramesPerSecond;
         Exception? error = null;
-        foreach (int adapter in GpuFrameSource.GetAdapters(monitor))
+        IReadOnlyList<int> adapters = GpuFrameSource.GetAdapters(monitor);
+        foreach (VideoCodec codec in GetCodecs())
+        foreach (int adapter in adapters)
         {
             try
             {
+                _codec = codec;
                 _source = new GpuFrameSource(adapter, monitor, _options.Area, _videoSize, _options.CaptureCursor, _framesPerSecond);
                 _writer = CreateWriter(hardware: true);
                 return true;
@@ -208,15 +222,50 @@ internal sealed class ScreenRecorder
         _source = new GdiFrameSource(_options.Area, _options.Hidden, _videoSize, _options.CaptureCursor);
 
         // Hardware encoders are faster, but some reject the setup: fall back to the software encoder.
-        try
+        Exception? error = null;
+        foreach (VideoCodec codec in GetCodecs())
+        foreach (bool hardware in new[] { true, false })
         {
-            _writer = CreateWriter(hardware: true);
+            try
+            {
+                _codec = codec;
+                _writer = CreateWriter(hardware);
+                return;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+                TryDelete(_options.Path);
+            }
         }
-        catch
-        {
-            TryDelete(_options.Path);
-            _writer = CreateWriter(hardware: false);
-        }
+        throw error!;
+    }
+
+    /// <summary>The chosen codec, then H.264, which every PC can encode.</summary>
+    private IEnumerable<VideoCodec> GetCodecs()
+    {
+        if (_options.Codec != VideoCodec.H264 && !s_failedCodecs.Contains(_options.Codec))
+            yield return _options.Codec;
+        yield return VideoCodec.H264;
+    }
+
+    public static string CodecName(VideoCodec codec) => codec switch
+    {
+        VideoCodec.Hevc => "HEVC",
+        VideoCodec.Av1 => "AV1",
+        _ => "H.264",
+    };
+
+    /// <summary>
+    /// Target bitrate. "High" H.264 keeps small text sharp while everything moves; the newer codecs
+    /// reach about the same quality with fewer bits (measured with the NVIDIA encoders).
+    /// </summary>
+    internal static int GetBitrate(Size size, int framesPerSecond, VideoCodec codec, VideoQuality quality)
+    {
+        double bitsPerPixel = 0.15;
+        bitsPerPixel *= quality switch { VideoQuality.High => 1.0, VideoQuality.Small => 0.25, _ => 0.4 };
+        bitsPerPixel *= codec switch { VideoCodec.Hevc => 0.75, VideoCodec.Av1 => 0.65, _ => 1.0 };
+        return (int)Math.Clamp((double)size.Width * size.Height * framesPerSecond * bitsPerPixel, 1_000_000, 80_000_000);
     }
 
     private IMFSinkWriter CreateWriter(bool hardware)
@@ -266,17 +315,22 @@ internal sealed class ScreenRecorder
     {
         int fps = _framesPerSecond;
         long frameSize = MF.Pack(_videoSize.Width, _videoSize.Height);
-        // Screen content (text, sharp edges) needs a generous bitrate.
-        int bitrate = (int)Math.Clamp((long)_videoSize.Width * _videoSize.Height * fps * 15 / 100, 2_000_000, 80_000_000);
+        int bitrate = GetBitrate(_videoSize, fps, _codec, _options.Quality);
+        (Guid format, int profile) = _codec switch
+        {
+            VideoCodec.Hevc => (MF.VideoFormat_HEVC, MF.H265Profile_Main_420_8),
+            VideoCodec.Av1 => (MF.VideoFormat_AV1, MF.AV1Profile_Main_420_8),
+            _ => (MF.VideoFormat_H264, MF.H264Profile_High),
+        };
 
         IMFMediaType output = MF.CreateMediaType();
         try
         {
             SetGuid(output, MF.MT_MAJOR_TYPE, MF.MediaType_Video);
-            SetGuid(output, MF.MT_SUBTYPE, MF.VideoFormat_H264);
+            SetGuid(output, MF.MT_SUBTYPE, format);
             SetInt(output, MF.MT_AVG_BITRATE, bitrate);
             SetInt(output, MF.MT_INTERLACE_MODE, MF.VideoInterlace_Progressive);
-            SetInt(output, MF.MT_MPEG2_PROFILE, MF.H264Profile_High);
+            SetInt(output, MF.MT_MPEG2_PROFILE, profile);
             SetLong(output, MF.MT_FRAME_SIZE, frameSize);
             SetLong(output, MF.MT_FRAME_RATE, MF.Pack(fps, 1));
             SetLong(output, MF.MT_PIXEL_ASPECT_RATIO, MF.Pack(1, 1));
@@ -301,11 +355,42 @@ internal sealed class ScreenRecorder
                 SetBt709(input);
             else
                 SetInt(input, MF.MT_DEFAULT_STRIDE, _videoSize.Width * 4); // top-down rows
-            writer.SetInputMediaType(_videoStream, input, null);
+            SetVideoInput(writer, input, bitrate);
         }
         finally
         {
             MF.Release(input);
+        }
+    }
+
+    /// <summary>
+    /// Sets the input format together with the encoder settings: a variable bitrate (still or simple
+    /// parts take less, busy ones up to twice the target) and a key frame every few seconds.
+    /// </summary>
+    private void SetVideoInput(IMFSinkWriter writer, IMFMediaType input, int bitrate)
+    {
+        IMFAttributes settings = MF.CreateAttributes(3);
+        try
+        {
+            Guid key = MF.AVEncCommonRateControlMode;
+            settings.SetUINT32(ref key, MF.RateControl_PeakConstrainedVBR);
+            key = MF.AVEncCommonMaxBitRate;
+            settings.SetUINT32(ref key, bitrate * 2);
+            key = MF.AVEncMPVGOPSize;
+            settings.SetUINT32(ref key, _framesPerSecond * KeyFrameSeconds);
+            try
+            {
+                writer.SetInputMediaType(_videoStream, input, settings);
+            }
+            catch (Exception ex) when (ex is COMException or ArgumentException or NotImplementedException)
+            {
+                Debug.WriteLine($"Encoder settings rejected, using its defaults: {ex.Message}");
+                writer.SetInputMediaType(_videoStream, input, null);
+            }
+        }
+        finally
+        {
+            MF.Release(settings);
         }
     }
 
@@ -404,7 +489,12 @@ internal sealed class ScreenRecorder
         {
             _error = ex;
             _stopRequested = true;
-            if (_source is GpuFrameSource) s_gpuFailed = true; // the next recording uses GDI
+            if (_source is GpuFrameSource { MonitorLost: false })
+            {
+                // The next recording uses H.264, and GDI when that fails too.
+                if (_codec != VideoCodec.H264) s_failedCodecs.Add(_codec);
+                else s_gpuFailed = true;
+            }
         }
         finally
         {
@@ -499,7 +589,7 @@ internal sealed class ScreenRecorder
         double actualFps = _framesWritten / Math.Max(_duration.TotalSeconds, 0.001);
         if (_duration.TotalSeconds >= 1 && actualFps < _framesPerSecond * 0.9)
             _warnings.Add($"only {actualFps:0} of {_framesPerSecond} fps reached");
-        return new RecordingResult(_options.Path, _duration, _videoSize, _framesPerSecond, HasAudio, _warnings);
+        return new RecordingResult(_options.Path, _duration, _videoSize, _framesPerSecond, _codec, HasAudio, _warnings);
     }
 
     private static void TryDelete(string path)

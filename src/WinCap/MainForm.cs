@@ -14,6 +14,9 @@ namespace WinCap;
 public partial class MainForm : Form
 {
     private const int HotkeyId = 0x0001;
+    private const int StopHotkeyId = 0x0002;
+    private const uint StopHotkeyModifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT | NativeMethods.MOD_ALT;
+    private const Keys StopHotkeyKey = Keys.Q;
 
     private readonly AppSettings _settings;
     private bool _busy;
@@ -47,7 +50,9 @@ public partial class MainForm : Form
         toolTip.SetToolTip(tglVideoCursor, "Show the mouse pointer in the video");
         toolTip.SetToolTip(tglMicrophone, "Record the default microphone");
         toolTip.SetToolTip(tglSystemAudio, "Record what the computer plays (default output device)");
-        toolTip.SetToolTip(segFrameRate, "Video frames per second (60 needs GPU recording, otherwise 30 is used)");
+        toolTip.SetToolTip(cmbFrameRate, "Video frames per second (60 needs GPU recording, otherwise 30 is used)");
+        toolTip.SetToolTip(cmbQuality, "Video quality and file size\nStandard: about 40 % of the High quality size, Small file: about 25 %");
+        toolTip.SetToolTip(cmbCodec, "Video codec\nH.264 plays everywhere. HEVC and AV1 files are about 25-35 % smaller,\nbut need a newer PC or player. H.264 is used when this PC can't encode the chosen one.");
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
@@ -93,6 +98,11 @@ public partial class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == StopHotkeyId)
+        {
+            _stopRecording?.TrySetResult();
+            return;
+        }
         if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
         {
             if (_stopRecording != null)
@@ -167,7 +177,9 @@ public partial class MainForm : Form
             tglVideoCursor.Checked = _settings.VideoCaptureCursor;
             tglMicrophone.Checked = _settings.RecordMicrophone;
             tglSystemAudio.Checked = _settings.RecordSystemAudio;
-            segFrameRate.SelectedIndex = _settings.VideoFramesPerSecond == 30 ? 0 : 1;
+            cmbFrameRate.SelectedIndex = _settings.VideoFramesPerSecond == 30 ? 0 : 1;
+            cmbQuality.SelectedIndex = (int)_settings.VideoQuality;
+            cmbCodec.SelectedIndex = (int)_settings.VideoCodec;
             ApplyModeUi();
             mnuViewAlwaysOnTop.Checked = _settings.AlwaysOnTop;
             TopMost = _settings.AlwaysOnTop;
@@ -331,32 +343,47 @@ public partial class MainForm : Form
         _settings.Save();
     }
 
-    private void cmbClipboard_DrawItem(object? sender, DrawItemEventArgs e)
+    private void combo_DrawItem(object? sender, DrawItemEventArgs e)
     {
+        var combo = (ComboBox)sender!;
         bool selected = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
         using (var back = new SolidBrush(selected ? Theme.RaisedSelected : Theme.Raised))
             e.Graphics.FillRectangle(back, e.Bounds);
         if (e.Index >= 0)
         {
-            TextRenderer.DrawText(e.Graphics, cmbClipboard.GetItemText(cmbClipboard.Items[e.Index]), cmbClipboard.Font,
-                e.Bounds, cmbClipboard.Enabled ? Theme.Text : Theme.TextDim,
+            TextRenderer.DrawText(e.Graphics, combo.GetItemText(combo.Items[e.Index]), combo.Font,
+                e.Bounds, combo.Enabled ? Theme.Text : Theme.TextDim,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
         e.DrawFocusRectangle();
     }
 
-    /// <summary>
-    /// Lays out "Copy [combo] to clipboard" from the text widths, at the current DPI:
-    /// the combo fits its longest item, and the row is centered on the toggle.
-    /// </summary>
-    private void LayoutClipboardRow()
+    /// <summary>Makes a combo as wide as its longest item, at the current DPI.</summary>
+    private void FitCombo(ComboBox combo)
     {
-        int gap = LogicalToDeviceUnits(4);
         int textWidth = 0;
-        foreach (var item in cmbClipboard.Items)
-            textWidth = Math.Max(textWidth, TextRenderer.MeasureText(cmbClipboard.GetItemText(item), cmbClipboard.Font).Width);
+        foreach (var item in combo.Items)
+            textWidth = Math.Max(textWidth, TextRenderer.MeasureText(combo.GetItemText(item), combo.Font).Width);
         int arrow = SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
-        cmbClipboard.Width = textWidth + arrow + LogicalToDeviceUnits(10);
+        combo.Width = textWidth + arrow + LogicalToDeviceUnits(10);
+    }
+
+    /// <summary>
+    /// Lays out the combos from their text widths: "Copy [combo] to clipboard", centered on its
+    /// toggle, and the video combos side by side.
+    /// </summary>
+    private void LayoutCombos()
+    {
+        int x = cmbFrameRate.Left;
+        foreach (ComboBox combo in new[] { cmbFrameRate, cmbQuality, cmbCodec })
+        {
+            FitCombo(combo);
+            combo.Location = new Point(x, cmbFrameRate.Top);
+            x = combo.Right + LogicalToDeviceUnits(6);
+        }
+
+        int gap = LogicalToDeviceUnits(4);
+        FitCombo(cmbClipboard);
 
         int centerY = tglClipboard.Top + tglClipboard.Height / 2;
         cmbClipboard.Location = new Point(lblClipboard.Right + gap, centerY - cmbClipboard.Height / 2);
@@ -366,13 +393,13 @@ public partial class MainForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
-        LayoutClipboardRow();
+        LayoutCombos();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        LayoutClipboardRow(); // fonts and the toggle were rescaled
+        LayoutCombos(); // fonts and the toggle were rescaled
     }
 
     private void tglCursor_CheckedChanged(object? sender, EventArgs e)
@@ -439,7 +466,7 @@ public partial class MainForm : Form
         {
             c.Visible = !video;
         }
-        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio, lblFrameRate, segFrameRate })
+        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio, cmbFrameRate, cmbQuality, cmbCodec })
         {
             c.Visible = video;
         }
@@ -453,10 +480,24 @@ public partial class MainForm : Form
             : "Select an area and capture it as an image");
     }
 
-    private void segFrameRate_SelectedIndexChanged(object? sender, EventArgs e)
+    private void cmbFrameRate_SelectedIndexChanged(object? sender, EventArgs e)
     {
-        if (_loadingUi || segFrameRate.SelectedIndex < 0) return;
-        _settings.VideoFramesPerSecond = segFrameRate.SelectedIndex == 0 ? 30 : 60;
+        if (_loadingUi || cmbFrameRate.SelectedIndex < 0) return;
+        _settings.VideoFramesPerSecond = cmbFrameRate.SelectedIndex == 0 ? 30 : 60;
+        _settings.Save();
+    }
+
+    private void cmbQuality_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi || cmbQuality.SelectedIndex < 0) return;
+        _settings.VideoQuality = (VideoQuality)cmbQuality.SelectedIndex;
+        _settings.Save();
+    }
+
+    private void cmbCodec_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi || cmbCodec.SelectedIndex < 0) return;
+        _settings.VideoCodec = (VideoCodec)cmbCodec.SelectedIndex;
         _settings.Save();
     }
 
@@ -505,6 +546,17 @@ public partial class MainForm : Form
         }
         UpdateHotkeyLabel();
         return _hotkeyRegistered;
+    }
+
+    /// <summary>
+    /// Registers Ctrl+Shift+Alt+Q for the time of a recording. Returns the hotkey to show on the Stop
+    /// button: the capture hotkey (it stops a recording too) when another program uses this one, or null.
+    /// </summary>
+    private string? RegisterStopHotkey()
+    {
+        if (NativeMethods.RegisterHotKey(Handle, StopHotkeyId, StopHotkeyModifiers | NativeMethods.MOD_NOREPEAT, (uint)StopHotkeyKey))
+            return HotkeyHelper.Format(StopHotkeyModifiers, StopHotkeyKey);
+        return _hotkeyRegistered ? HotkeyHelper.Format(_settings.HotkeyModifiers, _settings.HotkeyKey) : null;
     }
 
     private void UnregisterHotkey()
@@ -687,12 +739,14 @@ public partial class MainForm : Form
                 _settings.RecordMicrophone, _settings.RecordSystemAudio, _settings.VideoFramesPerSecond)
             {
                 Hidden = selected.Hidden,
+                Codec = _settings.VideoCodec,
+                Quality = _settings.VideoQuality,
             };
 
             ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
             _stopRecording = new TaskCompletionSource();
             using (var frame = RecordingFrame.IsUseful(area) ? new RecordingFrame(area) : null)
-            using (var toolbar = new RecordingToolbar(recorder))
+            using (var toolbar = new RecordingToolbar(recorder, RegisterStopHotkey()))
             {
                 toolbar.StopRequested += (_, _) => _stopRecording?.TrySetResult();
                 frame?.Show();
@@ -701,6 +755,7 @@ public partial class MainForm : Form
                 SetStatus("Recording...");
 
                 await _stopRecording.Task;
+                NativeMethods.UnregisterHotKey(Handle, StopHotkeyId);
                 toolbar.Hide();
                 frame?.Hide();
             }
@@ -715,7 +770,7 @@ public partial class MainForm : Form
             notes.Add(result.HasAudio ? "with audio" : "no audio");
             notes.AddRange(result.Warnings);
             string duration = result.Duration.TotalHours >= 1 ? result.Duration.ToString(@"h\:mm\:ss") : result.Duration.ToString(@"m\:ss");
-            SetStatus($"Saved video {result.VideoSize.Width}×{result.VideoSize.Height}, {result.FramesPerSecond} fps, {duration}: {result.Path} ({string.Join(", ", notes)})");
+            SetStatus($"Saved video {result.VideoSize.Width}×{result.VideoSize.Height}, {result.FramesPerSecond} fps, {ScreenRecorder.CodecName(result.Codec)}, {duration}, {FormatSize(result.Path)}: {result.Path} ({string.Join(", ", notes)})");
             _settings.Save();
         }
         catch (Exception ex)
@@ -726,6 +781,7 @@ public partial class MainForm : Form
         finally
         {
             _stopRecording = null;
+            NativeMethods.UnregisterHotKey(Handle, StopHotkeyId); // no effect when already done
             if (wasVisible)
             {
                 Show();
@@ -733,6 +789,12 @@ public partial class MainForm : Form
             }
             _busy = false;
         }
+    }
+
+    private static string FormatSize(string path)
+    {
+        double mb = new FileInfo(path).Length / (1024.0 * 1024.0);
+        return mb >= 1024 ? $"{mb / 1024:0.0} GB" : $"{mb:0.0} MB";
     }
 
     /// <summary>The screen area to record, or null when the selection was canceled.</summary>

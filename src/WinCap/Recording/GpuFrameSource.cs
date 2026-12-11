@@ -103,6 +103,9 @@ internal sealed class GpuFrameSource : IFrameSource
         }
     }
 
+    /// <summary>The recorded monitor was disconnected, so capturing failed.</summary>
+    public bool MonitorLost => _monitorLost;
+
     public Guid InputFormat => MF.VideoFormat_NV12;
 
     public IMFDXGIDeviceManager? DeviceManager => _deviceManager;

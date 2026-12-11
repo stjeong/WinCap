@@ -6,15 +6,19 @@ using WinCap.Native;
 namespace WinCap.Recording;
 
 /// <summary>
-/// Small floating bar shown while recording: blinking dot, elapsed time and a Stop button.
+/// Small floating bar shown while recording: blinking dot, elapsed time and a Stop button with its hotkey.
 /// It is excluded from screen capture, so it never appears in the video even inside the area.
 /// Drag it anywhere except the button to move it.
 /// </summary>
 internal sealed class RecordingToolbar : Form
 {
+    private const string StopText = "Stop";
+    private const TextFormatFlags TextFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+
     private static readonly Color RecordRed = Color.FromArgb(240, 72, 72);
 
     private readonly ScreenRecorder _recorder;
+    private readonly string? _stopHotkey;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 200 };
     private Font _timeFont;
     private Font _buttonFont;
@@ -25,9 +29,11 @@ internal sealed class RecordingToolbar : Form
     /// <summary>Raised once, when the user clicks Stop or the recorder reports an error.</summary>
     public event EventHandler? StopRequested;
 
-    public RecordingToolbar(ScreenRecorder recorder)
+    /// <param name="stopHotkey">Text of the hotkey that stops the recording, shown on the button; null when there is none.</param>
+    public RecordingToolbar(ScreenRecorder recorder, string? stopHotkey)
     {
         _recorder = recorder;
+        _stopHotkey = stopHotkey;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         AutoScaleMode = AutoScaleMode.None; // sized from DeviceDpi in ApplyDpi
         FormBorderStyle = FormBorderStyle.None;
@@ -102,10 +108,15 @@ internal sealed class RecordingToolbar : Form
         _buttonFont = new Font("Segoe UI", 12F * factor, GraphicsUnit.Pixel);
 
         int S(int v) => (int)Math.Round(v * factor);
-        Size = new Size(S(172), S(40));
-        _stopBounds = new Rectangle(S(96), S(6), S(70), S(28));
+        // The button is as wide as its text: square, "Stop", hotkey.
+        int stopWidth = S(26) + TextWidth(StopText) + S(10);
+        if (_stopHotkey != null) stopWidth += S(8) + TextWidth(_stopHotkey);
+        _stopBounds = new Rectangle(S(96), S(6), stopWidth, S(28));
+        Size = new Size(_stopBounds.Right + S(6), S(40));
         Invalidate();
     }
+
+    private int TextWidth(string text) => TextRenderer.MeasureText(text, _buttonFont, Size.Empty, TextFlags).Width;
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -126,8 +137,7 @@ internal sealed class RecordingToolbar : Form
             g.FillEllipse(brush, S(14), (Height - dot) / 2, dot, dot);
 
         string time = elapsed.TotalHours >= 1 ? elapsed.ToString(@"h\:mm\:ss") : elapsed.ToString(@"mm\:ss");
-        TextRenderer.DrawText(g, time, _timeFont, new Rectangle(S(32), 0, S(62), Height), Theme.Text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, time, _timeFont, new Rectangle(S(32), 0, S(62), Height), Theme.Text, TextFlags);
 
         // Stop button
         using (var path = Theme.RoundRect(_stopBounds, S(6)))
@@ -138,8 +148,12 @@ internal sealed class RecordingToolbar : Form
         using (var red = new SolidBrush(RecordRed))
             g.FillRectangle(red, squareRect);
         var textRect = Rectangle.FromLTRB(squareRect.Right + S(6), _stopBounds.Top, _stopBounds.Right - S(4), _stopBounds.Bottom);
-        TextRenderer.DrawText(g, "Stop", _buttonFont, textRect, Theme.Text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, StopText, _buttonFont, textRect, Theme.Text, TextFlags);
+        if (_stopHotkey != null)
+        {
+            textRect = Rectangle.FromLTRB(textRect.Left + TextWidth(StopText) + S(8), textRect.Top, textRect.Right, textRect.Bottom);
+            TextRenderer.DrawText(g, _stopHotkey, _buttonFont, textRect, Theme.TextMuted, TextFlags);
+        }
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

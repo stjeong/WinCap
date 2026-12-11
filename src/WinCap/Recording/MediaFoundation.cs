@@ -204,18 +204,28 @@ internal static class MF
     public static readonly Guid MT_VIDEO_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
     public static readonly Guid TRANSCODE_CONTAINERTYPE = new("150ff23f-4abc-478b-ac4f-e1916fba1cca");
 
+    // Encoder settings (ICodecAPI)
+    public static readonly Guid AVEncCommonRateControlMode = new("1c0608e9-370c-4710-8a58-cb6181c42423");
+    public static readonly Guid AVEncCommonMaxBitRate = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465");
+    public static readonly Guid AVEncMPVGOPSize = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");
+
     // Values
     public static readonly Guid MediaType_Video = new("73646976-0000-0010-8000-00aa00389b71");
     public static readonly Guid MediaType_Audio = new("73647561-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormat_RGB32 = new("00000016-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormat_NV12 = new("3231564e-0000-0010-8000-00aa00389b71");
     public static readonly Guid VideoFormat_H264 = new("34363248-0000-0010-8000-00aa00389b71");
+    public static readonly Guid VideoFormat_HEVC = new("43564548-0000-0010-8000-00aa00389b71");
+    public static readonly Guid VideoFormat_AV1 = new("31305641-0000-0010-8000-00aa00389b71");
     public static readonly Guid AudioFormat_PCM = new("00000001-0000-0010-8000-00aa00389b71");
     public static readonly Guid AudioFormat_AAC = new("00001610-0000-0010-8000-00aa00389b71");
     public static readonly Guid TranscodeContainerType_MPEG4 = new("dc6cd05d-b9d0-40ef-bd35-fa622c1ab28a");
 
     public const int VideoInterlace_Progressive = 2;
+    public const int RateControl_PeakConstrainedVBR = 1;
     public const int H264Profile_High = 100;
+    public const int H265Profile_Main_420_8 = 1;
+    public const int AV1Profile_Main_420_8 = 1;
     public const int VideoTransferMatrix_BT709 = 1;
     public const int VideoPrimaries_BT709 = 2;
     public const int VideoTransFunc_709 = 5;

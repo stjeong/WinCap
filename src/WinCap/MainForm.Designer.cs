@@ -50,8 +50,9 @@ namespace WinCap
             chkTrimMargins = new CheckBox();
             chkMonitors = new CheckStrip();
             lblEffects = new Label();
-            lblFrameRate = new Label();
-            segFrameRate = new SegmentedControl();
+            cmbFrameRate = new ComboBox();
+            cmbQuality = new ComboBox();
+            cmbCodec = new ComboBox();
             segEffects = new SegmentedControl();
             btnEffectsSettings = new Button();
             pnlSeparatorV = new Panel();
@@ -226,8 +227,9 @@ namespace WinCap
             pnlBody.Controls.Add(chkMonitors);
             pnlBody.Controls.Add(lblEffects);
             pnlBody.Controls.Add(segEffects);
-            pnlBody.Controls.Add(lblFrameRate);
-            pnlBody.Controls.Add(segFrameRate);
+            pnlBody.Controls.Add(cmbFrameRate);
+            pnlBody.Controls.Add(cmbQuality);
+            pnlBody.Controls.Add(cmbCodec);
             pnlBody.Controls.Add(btnEffectsSettings);
             pnlBody.Controls.Add(pnlSeparatorV);
             pnlBody.Controls.Add(lblOptionsCaption);
@@ -326,26 +328,21 @@ namespace WinCap
             segEffects.TabIndex = 3;
             segEffects.SelectedIndexChanged += segEffects_SelectedIndexChanged;
             //
-            // lblFrameRate (Video tab, in place of the effects)
+            // Video tab, in place of the effects: frame rate, quality and codec.
+            // MainForm.LayoutCombos sets the widths and positions.
             //
-            lblFrameRate.AutoSize = true;
-            lblFrameRate.Font = new Font("Segoe UI", 9.75F);
-            lblFrameRate.ForeColor = Theme.TextMuted;
-            lblFrameRate.Location = new Point(18, 141);
-            lblFrameRate.Name = "lblFrameRate";
-            lblFrameRate.Text = "Frame rate";
-            lblFrameRate.Visible = false;
-            //
-            // segFrameRate
-            //
-            segFrameRate.Font = new Font("Segoe UI", 9F);
-            segFrameRate.Items = new string[] { "30 fps", "60 fps" };
-            segFrameRate.Location = new Point(102, 136);
-            segFrameRate.Name = "segFrameRate";
-            segFrameRate.Size = new Size(150, 28);
-            segFrameRate.TabIndex = 3;
-            segFrameRate.Visible = false;
-            segFrameRate.SelectedIndexChanged += segFrameRate_SelectedIndexChanged;
+            ConfigureCombo(cmbFrameRate, "Frame rate", new Point(20, 138), 60, 3, "30 fps", "60 fps");
+            cmbFrameRate.Name = "cmbFrameRate";
+            cmbFrameRate.Visible = false;
+            cmbFrameRate.SelectedIndexChanged += cmbFrameRate_SelectedIndexChanged;
+            ConfigureCombo(cmbQuality, "Video quality", new Point(90, 138), 100, 4, "High quality", "Standard", "Small file");
+            cmbQuality.Name = "cmbQuality";
+            cmbQuality.Visible = false;
+            cmbQuality.SelectedIndexChanged += cmbQuality_SelectedIndexChanged;
+            ConfigureCombo(cmbCodec, "Video codec", new Point(200, 138), 70, 5, "H.264", "HEVC", "AV1");
+            cmbCodec.Name = "cmbCodec";
+            cmbCodec.Visible = false;
+            cmbCodec.SelectedIndexChanged += cmbCodec_SelectedIndexChanged;
             //
             // btnEffectsSettings
             //
@@ -386,19 +383,8 @@ namespace WinCap
             tglClipboard.Name = "tglClipboard";
             tglClipboard.AccessibleName = "Copy to clipboard";
             tglClipboard.CheckedChanged += tglClipboard_CheckedChanged;
-            cmbClipboard.AccessibleName = "Clipboard content";
-            cmbClipboard.BackColor = Theme.Raised;
-            cmbClipboard.DrawMode = DrawMode.OwnerDrawFixed;
-            cmbClipboard.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbClipboard.FlatStyle = FlatStyle.Flat;
-            cmbClipboard.Font = new Font("Segoe UI", 9F);
-            cmbClipboard.ForeColor = Theme.Text;
-            cmbClipboard.Items.AddRange(new object[] { "image", "file path" });
-            cmbClipboard.Location = new Point(352, 68);
+            ConfigureCombo(cmbClipboard, "Clipboard content", new Point(352, 68), 84, 7, "image", "file path");
             cmbClipboard.Name = "cmbClipboard";
-            cmbClipboard.Size = new Size(84, 23);
-            cmbClipboard.TabIndex = 7;
-            cmbClipboard.DrawItem += cmbClipboard_DrawItem;
             cmbClipboard.SelectedIndexChanged += cmbClipboard_SelectedIndexChanged;
             lblClipboardSuffix.AutoSize = true;
             lblClipboardSuffix.Font = new Font("Segoe UI", 9.75F);
@@ -603,6 +589,22 @@ namespace WinCap
             b.UseVisualStyleBackColor = false;
         }
 
+        private void ConfigureCombo(ComboBox c, string accessibleName, Point location, int width, int tabIndex, params string[] items)
+        {
+            c.AccessibleName = accessibleName;
+            c.BackColor = Theme.Raised;
+            c.DrawMode = DrawMode.OwnerDrawFixed;
+            c.DropDownStyle = ComboBoxStyle.DropDownList;
+            c.FlatStyle = FlatStyle.Flat;
+            c.Font = new Font("Segoe UI", 9F);
+            c.ForeColor = Theme.Text;
+            c.Items.AddRange(items);
+            c.Location = location;
+            c.Size = new Size(width, 23);
+            c.TabIndex = tabIndex;
+            c.DrawItem += combo_DrawItem;
+        }
+
         private static void ConfigureCaption(Label l, string text, int x)
         {
             l.AutoSize = true;
@@ -655,8 +657,9 @@ namespace WinCap
         private CheckStrip chkMonitors;
         private Label lblEffects;
         private SegmentedControl segEffects;
-        private Label lblFrameRate;
-        private SegmentedControl segFrameRate;
+        private ComboBox cmbFrameRate;
+        private ComboBox cmbQuality;
+        private ComboBox cmbCodec;
         private Button btnEffectsSettings;
         private Panel pnlSeparatorV;
         private Label lblOptionsCaption;
