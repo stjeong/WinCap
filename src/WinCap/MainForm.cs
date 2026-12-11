@@ -14,9 +14,6 @@ namespace WinCap;
 public partial class MainForm : Form
 {
     private const int HotkeyId = 0x0001;
-    private const int StopHotkeyId = 0x0002;
-    private const uint StopHotkeyModifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT | NativeMethods.MOD_ALT;
-    private const Keys StopHotkeyKey = Keys.Q;
 
     private readonly AppSettings _settings;
     private bool _busy;
@@ -53,6 +50,8 @@ public partial class MainForm : Form
         toolTip.SetToolTip(cmbFrameRate, "Video frames per second (60 needs GPU recording, otherwise 30 is used)");
         toolTip.SetToolTip(cmbQuality, "Video quality and file size\nStandard: about 40 % of the High quality size, Small file: about 25 %");
         toolTip.SetToolTip(cmbCodec, "Video codec\nH.264 plays everywhere. HEVC and AV1 files are about 25-35 % smaller,\nbut need a newer PC or player. H.264 is used when this PC can't encode the chosen one.");
+        toolTip.SetToolTip(tglAutoStop, "End the recording when nothing in the area changes for this time.\nCounting starts with the first change.");
+        toolTip.SetToolTip(btnAutoStopOptions, "Set auto stop time");
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
@@ -98,11 +97,6 @@ public partial class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == StopHotkeyId)
-        {
-            _stopRecording?.TrySetResult();
-            return;
-        }
         if (m.Msg == NativeMethods.WM_HOTKEY && m.WParam.ToInt32() == HotkeyId)
         {
             if (_stopRecording != null)
@@ -180,6 +174,8 @@ public partial class MainForm : Form
             cmbFrameRate.SelectedIndex = _settings.VideoFramesPerSecond == 30 ? 0 : 1;
             cmbQuality.SelectedIndex = (int)_settings.VideoQuality;
             cmbCodec.SelectedIndex = (int)_settings.VideoCodec;
+            tglAutoStop.Checked = _settings.AutoStopEnabled;
+            lblAutoStop.Text = $"Auto stop · {_settings.AutoStopSeconds}s";
             ApplyModeUi();
             mnuViewAlwaysOnTop.Checked = _settings.AlwaysOnTop;
             TopMost = _settings.AlwaysOnTop;
@@ -418,7 +414,9 @@ public partial class MainForm : Form
 
     private void btnDelayOptions_Click(object? sender, EventArgs e)
     {
-        using var dlg = new DelayDialog(_settings.DelaySeconds);
+        using var dlg = new SecondsDialog("Time Delay", "Delay before capture:",
+            "A countdown is shown at the top-left of the desktop while waiting.",
+            _settings.DelaySeconds, AppSettings.MinDelay, AppSettings.MaxDelay);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _settings.DelaySeconds = dlg.Seconds;
         _settings.TimeDelayEnabled = true;
@@ -466,7 +464,7 @@ public partial class MainForm : Form
         {
             c.Visible = !video;
         }
-        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio, cmbFrameRate, cmbQuality, cmbCodec })
+        foreach (Control c in new Control[] { lblVideoCursor, tglVideoCursor, lblMicrophone, tglMicrophone, lblSystemAudio, tglSystemAudio, lblAutoStop, btnAutoStopOptions, tglAutoStop, cmbFrameRate, cmbQuality, cmbCodec })
         {
             c.Visible = video;
         }
@@ -522,6 +520,25 @@ public partial class MainForm : Form
         _settings.Save();
     }
 
+    private void tglAutoStop_CheckedChanged(object? sender, EventArgs e)
+    {
+        if (_loadingUi) return;
+        _settings.AutoStopEnabled = tglAutoStop.Checked;
+        _settings.Save();
+    }
+
+    private void btnAutoStopOptions_Click(object? sender, EventArgs e)
+    {
+        using var dlg = new SecondsDialog("Auto Stop", "Stop recording after no change for:",
+            "Counting starts with the first change in the recorded area.",
+            _settings.AutoStopSeconds, AppSettings.MinAutoStop, AppSettings.MaxAutoStop);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _settings.AutoStopSeconds = dlg.Seconds;
+        _settings.AutoStopEnabled = true;
+        _settings.Save();
+        ApplySettingsToUi();
+    }
+
     // ------------------------------------------------------------------
     //  Hotkey
     // ------------------------------------------------------------------
@@ -546,17 +563,6 @@ public partial class MainForm : Form
         }
         UpdateHotkeyLabel();
         return _hotkeyRegistered;
-    }
-
-    /// <summary>
-    /// Registers Ctrl+Shift+Alt+Q for the time of a recording. Returns the hotkey to show on the Stop
-    /// button: the capture hotkey (it stops a recording too) when another program uses this one, or null.
-    /// </summary>
-    private string? RegisterStopHotkey()
-    {
-        if (NativeMethods.RegisterHotKey(Handle, StopHotkeyId, StopHotkeyModifiers | NativeMethods.MOD_NOREPEAT, (uint)StopHotkeyKey))
-            return HotkeyHelper.Format(StopHotkeyModifiers, StopHotkeyKey);
-        return _hotkeyRegistered ? HotkeyHelper.Format(_settings.HotkeyModifiers, _settings.HotkeyKey) : null;
     }
 
     private void UnregisterHotkey()
@@ -698,7 +704,7 @@ public partial class MainForm : Form
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// Video tab: select the area, optional time delay, then record until Stop (toolbar) or the hotkey.
+    /// Video tab: select the area, optional time delay, then record until Stop (toolbar), the hotkey or auto stop.
     /// </summary>
     /// <param name="repeatLast">true when triggered by the hotkey: record the last captured area again.</param>
     private async Task RunRecordingAsync(bool repeatLast)
@@ -741,13 +747,18 @@ public partial class MainForm : Form
                 Hidden = selected.Hidden,
                 Codec = _settings.VideoCodec,
                 Quality = _settings.VideoQuality,
+                AutoStop = _settings.AutoStopEnabled,
+                AutoStopSeconds = _settings.AutoStopSeconds,
             };
 
             ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
             _stopRecording = new TaskCompletionSource();
+            // The capture hotkey also stops a recording.
+            string? stopHotkey = _hotkeyRegistered ? HotkeyHelper.Format(_settings.HotkeyModifiers, _settings.HotkeyKey) : null;
             using (var frame = RecordingFrame.IsUseful(area) ? new RecordingFrame(area) : null)
-            using (var toolbar = new RecordingToolbar(recorder, RegisterStopHotkey()))
+            using (var toolbar = new RecordingToolbar(recorder, stopHotkey, options.AutoStopSeconds))
             {
+                toolbar.AutoStopChanged += (_, _) => tglAutoStop.Checked = recorder.AutoStop; // saved by its handler
                 toolbar.StopRequested += (_, _) => _stopRecording?.TrySetResult();
                 frame?.Show();
                 toolbar.Show();
@@ -755,7 +766,6 @@ public partial class MainForm : Form
                 SetStatus("Recording...");
 
                 await _stopRecording.Task;
-                NativeMethods.UnregisterHotKey(Handle, StopHotkeyId);
                 toolbar.Hide();
                 frame?.Hide();
             }
@@ -781,7 +791,6 @@ public partial class MainForm : Form
         finally
         {
             _stopRecording = null;
-            NativeMethods.UnregisterHotKey(Handle, StopHotkeyId); // no effect when already done
             if (wasVisible)
             {
                 Show();

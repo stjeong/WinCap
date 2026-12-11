@@ -53,6 +53,8 @@ public sealed class AppSettings
     public const string DefaultEditor = "mspaint.exe";
     public const int MinDelay = 1;
     public const int MaxDelay = 60;
+    public const int MinAutoStop = 1;
+    public const int MaxAutoStop = 600;
     public const int MinBorder = 1;
     public const int MaxBorder = 50;
 
@@ -104,6 +106,9 @@ public sealed class AppSettings
     public VideoQuality VideoQuality { get; set; } = VideoQuality.Standard;
     /// <summary>H.264 is used instead when the PC has no encoder for the chosen codec.</summary>
     public VideoCodec VideoCodec { get; set; } = VideoCodec.H264;
+    /// <summary>End a recording when its area has not changed for <see cref="AutoStopSeconds"/>.</summary>
+    public bool AutoStopEnabled { get; set; } = true;
+    public int AutoStopSeconds { get; set; } = 1;
 
     // ---- Hotkey (RegisterHotKey MOD_* flags + virtual key) ----
     public uint HotkeyModifiers { get; set; }
@@ -146,6 +151,8 @@ public sealed class AppSettings
         VideoFramesPerSecond = d.VideoFramesPerSecond;
         VideoQuality = d.VideoQuality;
         VideoCodec = d.VideoCodec;
+        AutoStopEnabled = d.AutoStopEnabled;
+        AutoStopSeconds = d.AutoStopSeconds;
     }
 
     public static AppSettings Load()
@@ -194,6 +201,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(VideoCodec)) VideoCodec = VideoCodec.H264;
         if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
+        AutoStopSeconds = Math.Clamp(AutoStopSeconds, MinAutoStop, MaxAutoStop);
         BorderThickness = Math.Clamp(BorderThickness, MinBorder, MaxBorder);
     }
 }

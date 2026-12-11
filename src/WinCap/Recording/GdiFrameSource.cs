@@ -21,6 +21,7 @@ internal sealed class GdiFrameSource : IFrameSource
     private IntPtr _dib;
     private IntPtr _bits;
     private IntPtr _oldBitmap;
+    private int[]? _previous; // HasChanged: pixels at its last call
 
     public GdiFrameSource(Rectangle area, IReadOnlyList<Rectangle> hidden, Size videoSize, bool captureCursor)
     {
@@ -49,18 +50,27 @@ internal sealed class GdiFrameSource : IFrameSource
             BitBlt(_memDc, 0, 0, _size.Width, _size.Height, _screenDc, _area.X, _area.Y, SRCCOPY);
         GdiFlush();
         if (_captureCursor)
-            _cursor.Draw(_memDc, _area.Location, (double)_size.Width / _area.Width);
-        if (_hidden.Length > 0)
         {
-            GdiFlush(); // the cursor must be drawn before it is covered
-            foreach (Rectangle r in _hidden)
-            {
-                for (int y = r.Top; y < r.Bottom; y++)
-                    new Span<int>((int*)_bits + (long)y * _size.Width + r.Left, r.Width).Clear();
-            }
+            _cursor.Draw(_memDc, _area.Location, (double)_size.Width / _area.Width);
+            GdiFlush(); // the cursor must be drawn before the pixels are used
+        }
+        foreach (Rectangle r in _hidden)
+        {
+            for (int y = r.Top; y < r.Bottom; y++)
+                new Span<int>((int*)_bits + (long)y * _size.Width + r.Left, r.Width).Clear();
         }
 
         return MF.CreateSample((void*)_bits, _size.Width * _size.Height * 4, time, duration);
+    }
+
+    public unsafe bool HasChanged()
+    {
+        var pixels = new ReadOnlySpan<int>((void*)_bits, _size.Width * _size.Height);
+        bool first = _previous == null;
+        _previous ??= new int[pixels.Length];
+        if (!first && pixels.SequenceEqual(_previous)) return false;
+        pixels.CopyTo(_previous);
+        return !first;
     }
 
     private void Open()

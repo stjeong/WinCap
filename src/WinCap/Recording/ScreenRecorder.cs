@@ -18,6 +18,11 @@ internal sealed record RecordingOptions(
 
     public VideoCodec Codec { get; init; } = VideoCodec.H264;
     public VideoQuality Quality { get; init; } = VideoQuality.Standard;
+
+    /// <summary>Initial value of <see cref="ScreenRecorder.AutoStop"/>.</summary>
+    public bool AutoStop { get; init; }
+    /// <summary>How long the area must stay unchanged to end the recording.</summary>
+    public int AutoStopSeconds { get; init; } = 1;
 }
 
 /// <summary>Delivers the video frames of a recording.</summary>
@@ -31,6 +36,12 @@ internal interface IFrameSource : IDisposable
 
     /// <summary>The current screen content (capture thread), or null to leave this frame out.</summary>
     IMFSample? CaptureFrame(long time, long duration);
+
+    /// <summary>
+    /// Whether the picture changed since the last call (capture thread, after <see cref="CaptureFrame"/>).
+    /// A change may be reported one call late.
+    /// </summary>
+    bool HasChanged();
 
     /// <summary>Stops capturing (capture thread). Samples still held by the encoder stay valid until Dispose.</summary>
     void EndCapture();
@@ -55,6 +66,7 @@ internal sealed class ScreenRecorder
     private const long TicksPerSecond = 10_000_000; // Media Foundation time unit: 100 ns
     private const int MaxGdiFramesPerSecond = 30;
     private const int KeyFrameSeconds = 4;
+    private const long ChangeCheckInterval = TicksPerSecond / 10;
 
     /// <summary>GPU recording broke while running: use GDI for the rest of this session.</summary>
     private static volatile bool s_gpuFailed;
@@ -79,6 +91,8 @@ internal sealed class ScreenRecorder
     private Thread? _audioThread;
     private volatile bool _stopRequested;
     private volatile Exception? _error;
+    private volatile bool _autoStop;
+    private volatile bool _autoStopped;
     private long _framesWritten;
     private long _audioFramesWritten;
     private TimeSpan _duration;
@@ -86,6 +100,7 @@ internal sealed class ScreenRecorder
     private ScreenRecorder(RecordingOptions options)
     {
         _options = options;
+        _autoStop = options.AutoStop;
         _videoSize = GetVideoSize(options.Area.Size);
     }
 
@@ -94,6 +109,16 @@ internal sealed class ScreenRecorder
 
     /// <summary>Set when recording stopped working (e.g. the encoder failed); call <see cref="StopAsync"/>.</summary>
     public Exception? Error => _error;
+
+    /// <summary>End the recording when the area stays unchanged; can be switched while recording.</summary>
+    public bool AutoStop
+    {
+        get => _autoStop;
+        set => _autoStop = value;
+    }
+
+    /// <summary>Set when the recording ended because the area stayed unchanged; call <see cref="StopAsync"/>.</summary>
+    public bool AutoStopped => _autoStopped;
 
     public bool HasAudio => _audioStream >= 0;
 
@@ -460,6 +485,11 @@ internal sealed class ScreenRecorder
         int fps = _framesPerSecond;
         long interval = TicksPerSecond / fps;
         long lastSlot = -1;
+        // Auto stop: time of the last change. It starts with the first change, so there is time to start
+        // the content. When switched on while recording, it starts right away.
+        long? lastChange = null;
+        long nextCheck = 0;
+        bool autoStopWasOff = false;
 
         timeBeginPeriod(1); // 1 ms sleep resolution for an even frame rate
         try
@@ -473,6 +503,25 @@ internal sealed class ScreenRecorder
                 lastSlot = slot;
 
                 IMFSample? sample = _source!.CaptureFrame(slot * TicksPerSecond / fps, interval);
+
+                long now = Now;
+                if (!_autoStop)
+                {
+                    autoStopWasOff = true;
+                }
+                else if (autoStopWasOff || now >= nextCheck)
+                {
+                    nextCheck = now + ChangeCheckInterval;
+                    if (_source.HasChanged() || autoStopWasOff) lastChange = now;
+                    autoStopWasOff = false;
+                    if (now - lastChange >= _options.AutoStopSeconds * TicksPerSecond)
+                    {
+                        _clock.Stop(); // the recording ends here, not when StopAsync is called
+                        _autoStopped = true;
+                        _stopRequested = true;
+                    }
+                }
+
                 if (sample == null) continue; // the encoder is behind: leave this frame out
                 try
                 {
@@ -584,6 +633,8 @@ internal sealed class ScreenRecorder
             if (!saved) TryDelete(_options.Path);
         }
 
+        if (_autoStopped)
+            _warnings.Add($"stopped automatically: no change for {_options.AutoStopSeconds} s");
         if (_error != null)
             _warnings.Add($"recording stopped early ({_error.Message.TrimEnd('.')})");
         double actualFps = _framesWritten / Math.Max(_duration.TotalSeconds, 0.001);

@@ -36,6 +36,12 @@ internal sealed class GpuFrameSource : IFrameSource
     private ID3D11Texture2D? _canvas; // the area as last captured; reused while the screen does not change
     private ID3D11VideoProcessorInputView? _canvasView;
 
+    // HasChanged: the last two versions of the canvas, readable by the CPU
+    private readonly ID3D11Texture2D?[] _snapshots = new ID3D11Texture2D?[2];
+    private int _latestSnapshot;
+    private bool _canvasUpdated;
+    private bool _comparePending;
+
     private IMFDXGIDeviceManager? _deviceManager;
     private IMFVideoSampleAllocatorEx? _allocator;
 
@@ -359,7 +365,67 @@ internal sealed class GpuFrameSource : IFrameSource
                 _framePool.Recreate(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, FramePoolBuffers, size);
             }
         }
+        _canvasUpdated = true;
         return true;
+    }
+
+    /// <summary>
+    /// Compares the canvas with the one of the previous call. New frames alone don't tell: they also
+    /// arrive for changes outside the area. The copy made in one call is read in the next, when the
+    /// GPU has long finished it, so nothing waits.
+    /// </summary>
+    public bool HasChanged()
+    {
+        bool changed = _comparePending && !SnapshotsEqual();
+        _comparePending = false;
+
+        if (_canvasUpdated)
+        {
+            _canvasUpdated = false;
+            _comparePending = _snapshots[_latestSnapshot] != null;
+            _latestSnapshot ^= 1;
+            ID3D11Texture2D snapshot = _snapshots[_latestSnapshot] ??= _device.CreateTexture2D(new Texture2DDescription
+            {
+                Width = (uint)_monitorArea.Width,
+                Height = (uint)_monitorArea.Height,
+                MipLevels = 1,
+                ArraySize = 1,
+                Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0),
+                Usage = ResourceUsage.Staging,
+                CPUAccessFlags = CpuAccessFlags.Read,
+            });
+            _context.CopyResource(snapshot, _canvas!);
+        }
+        return changed;
+    }
+
+    private unsafe bool SnapshotsEqual()
+    {
+        MappedSubresource a = _context.Map(_snapshots[0]!, 0, MapMode.Read);
+        try
+        {
+            MappedSubresource b = _context.Map(_snapshots[1]!, 0, MapMode.Read);
+            try
+            {
+                int rowBytes = _monitorArea.Width * 4;
+                for (int y = 0; y < _monitorArea.Height; y++)
+                {
+                    var rowA = new ReadOnlySpan<byte>((byte*)a.DataPointer + (long)y * a.RowPitch, rowBytes);
+                    var rowB = new ReadOnlySpan<byte>((byte*)b.DataPointer + (long)y * b.RowPitch, rowBytes);
+                    if (!rowA.SequenceEqual(rowB)) return false;
+                }
+                return true;
+            }
+            finally
+            {
+                _context.Unmap(_snapshots[1]!, 0);
+            }
+        }
+        finally
+        {
+            _context.Unmap(_snapshots[0]!, 0);
+        }
     }
 
     /// <summary>Scales the canvas to the video size and converts it to NV12.</summary>
@@ -401,6 +467,7 @@ internal sealed class GpuFrameSource : IFrameSource
         _deviceManager = null;
         _canvasView?.Dispose();
         _canvas?.Dispose();
+        foreach (ID3D11Texture2D? snapshot in _snapshots) snapshot?.Dispose();
         _processor?.Dispose();
         _enumerator?.Dispose();
         _videoContext?.Dispose();

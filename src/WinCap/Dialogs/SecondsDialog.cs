@@ -1,34 +1,32 @@
-using WinCap.Settings;
-
 namespace WinCap.Dialogs;
 
-/// <summary>Time-delay option: number of seconds to wait before capturing.</summary>
-public sealed class DelayDialog : DialogBase
+/// <summary>Asks for a number of seconds (time delay, auto stop).</summary>
+public sealed class SecondsDialog : DialogBase
 {
     private readonly NumericUpDown _numSeconds;
 
     public int Seconds => (int)_numSeconds.Value;
 
-    public DelayDialog(int seconds)
+    public SecondsDialog(string title, string label, string noteText, int seconds, int minimum, int maximum)
     {
-        Text = "Time Delay";
+        Text = title;
         Table.ColumnCount = 3;
 
         _numSeconds = new NumericUpDown
         {
-            Minimum = AppSettings.MinDelay,
-            Maximum = AppSettings.MaxDelay,
-            Value = Math.Clamp(seconds, AppSettings.MinDelay, AppSettings.MaxDelay),
+            Minimum = minimum,
+            Maximum = maximum,
+            Value = Math.Clamp(seconds, minimum, maximum),
             Width = 70,
             Anchor = AnchorStyles.Left,
         };
-        Table.Controls.Add(MakeLabel("Delay before capture:"), 0, 0);
+        Table.Controls.Add(MakeLabel(label), 0, 0);
         Table.Controls.Add(_numSeconds, 1, 0);
         Table.Controls.Add(MakeLabel("seconds"), 2, 0);
 
         var note = new Label
         {
-            Text = "A countdown is shown at the top-left of the desktop while waiting.",
+            Text = noteText,
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
             Margin = new Padding(0, 6, 0, 0),
