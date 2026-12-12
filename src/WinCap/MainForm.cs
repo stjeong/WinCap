@@ -55,7 +55,7 @@ public partial class MainForm : Form
         toolTip.SetToolTip(btnReset, "Reset capture options to defaults");
         toolTip.SetToolTip(btnMinimize, "Minimize");
         toolTip.SetToolTip(btnClose, "Close");
-        toolTip.SetToolTip(lblStatus, "Double-click to open the capture folder");
+        UpdateStatusTooltip();
 
         ApplySettingsToUi();
         if (afterUpdate) SetStatus($"Updated to WinCap {AppVersion.Current}.");
@@ -336,6 +336,7 @@ public partial class MainForm : Form
     {
         if (_loadingUi || cmbClipboard.SelectedIndex < 0) return;
         _settings.ClipboardContent = (ClipboardContent)cmbClipboard.SelectedIndex;
+        UpdateStatusTooltip();
         _settings.Save();
     }
 
@@ -997,7 +998,45 @@ public partial class MainForm : Form
 
     private void mnuFileOpenFolder_Click(object? sender, EventArgs e) => OpenCaptureFolder();
 
-    private void lblStatus_DoubleClick(object? sender, EventArgs e) => OpenCaptureFolder();
+    /// <summary>Before the first capture: open the capture folder. After it: copy the last capture to the clipboard.</summary>
+    private void lblStatus_DoubleClick(object? sender, EventArgs e)
+    {
+        if (_lastFilePath != null && File.Exists(_lastFilePath))
+            CopyLastToClipboard(_lastFilePath);
+        else
+            OpenCaptureFolder();
+    }
+
+    private void UpdateStatusTooltip() =>
+        toolTip.SetToolTip(lblStatus, _lastFilePath == null
+            ? "Double-click to open the capture folder"
+            : $"Double-click to copy {(CopiesImage(_lastFilePath) ? "image" : "file path")} to clipboard");
+
+    /// <summary>
+    /// Whether the last capture goes to the clipboard as an image (as chosen in "Copy [image / file path]
+    /// to clipboard"); videos always as their path.
+    /// </summary>
+    private bool CopiesImage(string path) =>
+        _settings.ClipboardContent == ClipboardContent.Image && !IsVideo(path);
+
+    private static bool IsVideo(string path) => path.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+
+    private void CopyLastToClipboard(string path)
+    {
+        bool copied;
+        if (CopiesImage(path))
+        {
+            using var bmp = LoadBitmap(path);
+            copied = TryCopyToClipboard(bmp);
+        }
+        else
+        {
+            copied = TryCopyTextToClipboard(path);
+        }
+        SetStatus(!copied ? "Clipboard copy failed."
+            : CopiesImage(path) ? $"Image copied to clipboard: {path}"
+            : $"File path copied to clipboard: {path}");
+    }
 
     private void btnOpenFolder_Click(object? sender, EventArgs e) => OpenCaptureFolder();
 
@@ -1026,6 +1065,7 @@ public partial class MainForm : Form
     {
         _lastFilePath = path;
         btnOpenViewer.Enabled = true;
+        UpdateStatusTooltip();
         toolTip.SetToolTip(btnOpenViewer, $"Open the last capture in {ViewerOpener.ViewerName(path)}\n{path}");
     }
 
@@ -1085,9 +1125,7 @@ public partial class MainForm : Form
 
     private void mnuEditCopyLast_Click(object? sender, EventArgs e)
     {
-        if (!TryGetLastFile(out string path)) return;
-        using var bmp = LoadBitmap(path);
-        SetStatus(TryCopyToClipboard(bmp) ? "Last capture copied to clipboard." : "Clipboard copy failed.");
+        if (TryGetLastFile(out string path)) CopyLastToClipboard(path);
     }
 
     private void mnuEditOpenLast_Click(object? sender, EventArgs e)

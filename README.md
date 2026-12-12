@@ -111,7 +111,8 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 - 파일 이름: `Capture_yyyyMMdd_HHmmss_fff.png` (예: `Capture_20261128_143015_120.png`)
 - 기본 저장 폴더: `사진\WinCap`
 - 형식: PNG, JPG(품질 95), BMP 중 선택
-- 하단 상태바에 저장 결과(크기, 경로)가 표시됩니다. 오른쪽 **Open Folder** 버튼이나 상태바 더블클릭으로 저장 폴더를 열 수 있고, 마지막 캡처 파일이 선택된 상태로 열립니다. 시작 메뉴에 **TinyExplorer**가 등록돼 있으면 탐색기 대신 `texp <폴더>`로 엽니다(`texp`가 PATH에 없으면 TinyExplorer 바로 가기의 실행 파일을 `--add <폴더>`로 실행).
+- 하단 상태바에 저장 결과(크기, 경로)가 표시됩니다. 오른쪽 **Open Folder** 버튼으로 저장 폴더를 열 수 있고, 마지막 캡처 파일이 선택된 상태로 열립니다. 시작 메뉴에 **TinyExplorer**가 등록돼 있으면 탐색기 대신 `texp <폴더>`로 엽니다(`texp`가 PATH에 없으면 TinyExplorer 바로 가기의 실행 파일을 `--add <폴더>`로 실행).
+- 캡처한 뒤 상태바를 더블클릭하면 마지막 캡처를 클립보드에 복사합니다. 옵션의 **Copy [image / file path] to clipboard**에서 고른 대로 이미지나 파일 경로를 복사하고, 동영상은 항상 파일 경로를 복사합니다. 아직 캡처하지 않았을 때는 저장 폴더를 엽니다.
 - Capture 버튼 아래의 **Open in viewer** 버튼은 캡처(또는 녹화)가 끝나면 활성화되고, 마지막 파일을 뷰어로 엽니다. 시작 메뉴에 **MyPlayer**가 등록돼 있으면 MyPlayer로 열고, 없으면 이미지는 그림판(MS Paint)으로, 동영상은 Windows 기본 앱으로 엽니다.
 
 **100% 크기로 저장 (기본 켜짐):** 배율이 175%인 모니터에서 175px로 보이는 영역은 100% 크기인 100px로 줄여 저장합니다. 어느 모니터에서 캡처하든 문서에 넣었을 때 크기가 일정합니다. 클립보드에는 화면에 보이는 원래 해상도 그대로 복사됩니다.
@@ -131,7 +132,7 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 **⋯ 메뉴**에는 다음 항목이 있습니다.
 
 - Capture, Open Capture Folder
-- Copy Last Capture: 마지막 캡처 파일을 클립보드에 다시 복사
+- Copy Last Capture: 마지막 캡처를 클립보드에 다시 복사(상태바 더블클릭과 같음)
 - Open Last Capture in Editor
 - Hotkey..., Settings...
 - Always on Top: WinCap 창을 항상 위에 표시
