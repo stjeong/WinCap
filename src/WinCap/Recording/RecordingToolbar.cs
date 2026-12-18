@@ -6,7 +6,7 @@ using WinCap.Native;
 namespace WinCap.Recording;
 
 /// <summary>
-/// Small floating bar shown while recording. First row: blinking dot, elapsed time, the auto stop
+/// Small floating bar shown while recording. First row: blinking dot, elapsed time (and the maximum length), the auto stop
 /// check box and a Stop button with its hotkey. Second row: microphone and system audio with their
 /// levels, and the video settings in use.
 /// It is excluded from screen capture, so it never appears in the video even inside the area.
@@ -39,6 +39,8 @@ internal sealed class RecordingToolbar : Form
     private Font _buttonFont;
     private Font _iconFont;
     private Rectangle _settingsBounds;
+    private int _timeWidth;
+    private readonly string? _maxText;
     private Rectangle _autoStopBounds;
     private Rectangle _stopBounds;
     private bool _autoStopHover;
@@ -58,6 +60,7 @@ internal sealed class RecordingToolbar : Form
         _recorder = recorder;
         _stopHotkey = stopHotkey;
         _autoStopText = $"Auto stop {autoStopSeconds}s";
+        _maxText = recorder.MaxDuration is { } max ? " / " + ScreenRecorder.FormatDuration(max) : null;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         AutoScaleMode = AutoScaleMode.None; // sized from DeviceDpi in ApplyDpi
         FormBorderStyle = FormBorderStyle.None;
@@ -74,7 +77,7 @@ internal sealed class RecordingToolbar : Form
 
         _timer.Tick += (_, _) =>
         {
-            if (_recorder.Error != null || _recorder.AutoStopped) RequestStop();
+            if (_recorder.Error != null || _recorder.AutoStopped || _recorder.MaxDurationReached) RequestStop();
             UpdateAudio();
             Invalidate();
         };
@@ -149,7 +152,11 @@ internal sealed class RecordingToolbar : Form
             x = a.Bounds.Right + S(14);
         }
         _settingsBounds = new Rectangle(x, S(37), TextWidth(_recorder.SettingsText), S(22));
-        _autoStopBounds = new Rectangle(S(98), S(6), S(6) + S(14) + S(6) + TextWidth(_autoStopText) + S(8), S(28));
+        // Room for the longest elapsed time, then the maximum length
+        bool hours = _recorder.MaxDuration?.TotalHours >= 1;
+        _timeWidth = TextRenderer.MeasureText(hours ? "0:00:00" : "00:00", _timeFont, Size.Empty, TextFlags).Width + S(2);
+        if (_maxText != null) _timeWidth += TextWidth(_maxText);
+        _autoStopBounds = new Rectangle(Math.Max(S(98), S(32) + _timeWidth + S(6)), S(6), S(6) + S(14) + S(6) + TextWidth(_autoStopText) + S(8), S(28));
         _stopBounds = new Rectangle(_autoStopBounds.Right + S(6), S(6), stopWidth, S(28));
         Size = new Size(Math.Max(_stopBounds.Right + S(6), _settingsBounds.Right + S(14)), S(64));
         // Right-aligned below the Stop button
@@ -225,8 +232,14 @@ internal sealed class RecordingToolbar : Form
         using (var brush = new SolidBrush(on ? RecordRed : Color.FromArgb(110, RecordRed)))
             g.FillEllipse(brush, S(14), _stopBounds.Top + (_stopBounds.Height - dot) / 2, dot, dot);
 
-        string time = elapsed.TotalHours >= 1 ? elapsed.ToString(@"h\:mm\:ss") : elapsed.ToString(@"mm\:ss");
-        TextRenderer.DrawText(g, time, _timeFont, new Rectangle(S(32), _stopBounds.Top, S(62), _stopBounds.Height), Theme.Text, TextFlags);
+        string time = ScreenRecorder.FormatDuration(elapsed);
+        var timeRect = new Rectangle(S(32), _stopBounds.Top, _timeWidth, _stopBounds.Height);
+        TextRenderer.DrawText(g, time, _timeFont, timeRect, Theme.Text, TextFlags);
+        if (_maxText != null)
+        {
+            int left = timeRect.Left + TextRenderer.MeasureText(g, time, _timeFont, Size.Empty, TextFlags).Width;
+            TextRenderer.DrawText(g, _maxText, _buttonFont, Rectangle.FromLTRB(left, timeRect.Top + S(1), timeRect.Right + S(8), timeRect.Bottom), Theme.TextMuted, TextFlags);
+        }
 
         foreach (AudioIndicator a in _audio) DrawAudio(g, a, factor);
         TextRenderer.DrawText(g, _recorder.SettingsText, _buttonFont, _settingsBounds, Theme.TextMuted, TextFlags);

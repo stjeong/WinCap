@@ -55,6 +55,8 @@ public sealed class AppSettings
     public const int MaxDelay = 60;
     public const int MinAutoStop = 1;
     public const int MaxAutoStop = 600;
+    public const int MinMaxRecording = 1;
+    public const int MaxMaxRecording = 1440;
     public const int MinBorder = 1;
     public const int MaxBorder = 50;
 
@@ -78,6 +80,9 @@ public sealed class AppSettings
     /// <summary>Save files at 100 % scale: divide the pixel size by the monitor's DPI scale (e.g. 175 % -> x 1/1.75).</summary>
     public bool ScaleToDpi { get; set; } = true;
     public string EditorPath { get; set; } = DefaultEditor;
+    /// <summary>End a recording after <see cref="MaxRecordingMinutes"/>.</summary>
+    public bool MaxRecordingEnabled { get; set; } = true;
+    public int MaxRecordingMinutes { get; set; } = 10;
 
     // ---- Capture options (main window) ----
     public CaptureMode Mode { get; set; } = CaptureMode.Region;
@@ -201,6 +206,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(VideoCodec)) VideoCodec = VideoCodec.H264;
         if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
+        MaxRecordingMinutes = Math.Clamp(MaxRecordingMinutes, MinMaxRecording, MaxMaxRecording);
         AutoStopSeconds = Math.Clamp(AutoStopSeconds, MinAutoStop, MaxAutoStop);
         BorderThickness = Math.Clamp(BorderThickness, MinBorder, MaxBorder);
     }

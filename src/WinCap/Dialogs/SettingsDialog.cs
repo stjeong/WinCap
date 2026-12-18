@@ -2,7 +2,7 @@ using WinCap.Settings;
 
 namespace WinCap.Dialogs;
 
-/// <summary>File &gt; Settings: save folder, image format and external editor.</summary>
+/// <summary>File &gt; Settings: save folder, image format, external editor and recording length.</summary>
 public sealed class SettingsDialog : DialogBase
 {
     private readonly TextBox _txtFolder;
@@ -10,12 +10,16 @@ public sealed class SettingsDialog : DialogBase
     private readonly TextBox _txtEditor;
     private readonly CheckBox _chkScaleToDpi;
     private readonly CheckBox _chkRunAtStartup;
+    private readonly CheckBox _chkMaxRecording;
+    private readonly NumericUpDown _numMaxRecording;
 
     public string SaveFolder => _txtFolder.Text.Trim();
     public string ImageFormat => (string)_cboFormat.SelectedItem!;
     public string EditorPath => _txtEditor.Text.Trim();
     public bool ScaleToDpi => _chkScaleToDpi.Checked;
     public bool RunAtStartup => _chkRunAtStartup.Checked;
+    public bool MaxRecordingEnabled => _chkMaxRecording.Checked;
+    public int MaxRecordingMinutes => (int)_numMaxRecording.Value;
 
     public SettingsDialog(AppSettings settings)
     {
@@ -84,6 +88,37 @@ public sealed class SettingsDialog : DialogBase
         };
         Table.Controls.Add(_chkRunAtStartup, 1, 5);
         Table.SetColumnSpan(_chkRunAtStartup, 3);
+
+        // Maximum recording length
+        _chkMaxRecording = new CheckBox
+        {
+            Text = "Stop video recording after",
+            Checked = settings.MaxRecordingEnabled,
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 3, 6, 0),
+        };
+        _numMaxRecording = new NumericUpDown
+        {
+            Minimum = AppSettings.MinMaxRecording,
+            Maximum = AppSettings.MaxMaxRecording,
+            Value = Math.Clamp(settings.MaxRecordingMinutes, AppSettings.MinMaxRecording, AppSettings.MaxMaxRecording),
+            Width = 70,
+            Anchor = AnchorStyles.Left,
+            Enabled = settings.MaxRecordingEnabled,
+        };
+        _chkMaxRecording.CheckedChanged += (_, _) => _numMaxRecording.Enabled = _chkMaxRecording.Checked;
+        var maxRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            WrapContents = false,
+            Margin = new Padding(0, 8, 0, 0),
+        };
+        maxRow.Controls.Add(_chkMaxRecording);
+        maxRow.Controls.Add(_numMaxRecording);
+        maxRow.Controls.Add(MakeLabel("minutes"));
+        Table.Controls.Add(maxRow, 1, 6);
+        Table.SetColumnSpan(maxRow, 3);
 
         FormClosing += OnFormClosing;
         FinishLayout();

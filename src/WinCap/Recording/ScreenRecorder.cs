@@ -23,6 +23,8 @@ internal sealed record RecordingOptions(
     public bool AutoStop { get; init; }
     /// <summary>How long the area must stay unchanged to end the recording.</summary>
     public int AutoStopSeconds { get; init; } = 1;
+    /// <summary>The recording ends after this time; null: no limit.</summary>
+    public TimeSpan? MaxDuration { get; init; }
 }
 
 /// <summary>Delivers the video frames of a recording.</summary>
@@ -93,6 +95,7 @@ internal sealed class ScreenRecorder
     private volatile Exception? _error;
     private volatile bool _autoStop;
     private volatile bool _autoStopped;
+    private volatile bool _maxDurationReached;
     private long _framesWritten;
     private long _audioFramesWritten;
     private TimeSpan _duration;
@@ -119,6 +122,12 @@ internal sealed class ScreenRecorder
 
     /// <summary>Set when the recording ended because the area stayed unchanged; call <see cref="StopAsync"/>.</summary>
     public bool AutoStopped => _autoStopped;
+
+    /// <summary>The recording ends after this time; null: no limit.</summary>
+    public TimeSpan? MaxDuration => _options.MaxDuration;
+
+    /// <summary>Set when the recording ended because it reached <see cref="MaxDuration"/>; call <see cref="StopAsync"/>.</summary>
+    public bool MaxDurationReached => _maxDurationReached;
 
     /// <summary>
     /// The settings in use, e.g. "60 fps, Standard, H.264". They can differ from the chosen ones when the
@@ -524,7 +533,13 @@ internal sealed class ScreenRecorder
                 IMFSample? sample = _source!.CaptureFrame(slot * TicksPerSecond / fps, interval);
 
                 long now = Now;
-                if (!_autoStop)
+                if (_options.MaxDuration is { } max && now >= max.Ticks) // TimeSpan ticks are 100 ns as well
+                {
+                    _clock.Stop();
+                    _maxDurationReached = true;
+                    _stopRequested = true;
+                }
+                else if (!_autoStop)
                 {
                     autoStopWasOff = true;
                 }
@@ -652,6 +667,8 @@ internal sealed class ScreenRecorder
             if (!saved) TryDelete(_options.Path);
         }
 
+        if (_maxDurationReached)
+            _warnings.Add($"stopped at the maximum length ({FormatDuration(_options.MaxDuration!.Value)})");
         if (_autoStopped)
             _warnings.Add($"stopped automatically: no change for {_options.AutoStopSeconds} s");
         if (_error != null)
@@ -661,6 +678,10 @@ internal sealed class ScreenRecorder
             _warnings.Add($"only {actualFps:0} of {_framesPerSecond} fps reached");
         return new RecordingResult(_options.Path, _duration, _videoSize, _framesPerSecond, _codec, HasAudio, _warnings);
     }
+
+    /// <summary>"10:00", or "1:30:00" from an hour on.</summary>
+    public static string FormatDuration(TimeSpan time) =>
+        time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"mm\:ss");
 
     private static void TryDelete(string path)
     {

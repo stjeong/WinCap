@@ -750,6 +750,7 @@ public partial class MainForm : Form
                 Quality = _settings.VideoQuality,
                 AutoStop = _settings.AutoStopEnabled,
                 AutoStopSeconds = _settings.AutoStopSeconds,
+                MaxDuration = _settings.MaxRecordingEnabled ? TimeSpan.FromMinutes(_settings.MaxRecordingMinutes) : null,
             };
 
             ScreenRecorder recorder = await ScreenRecorder.StartAsync(options);
@@ -977,6 +978,8 @@ public partial class MainForm : Form
         _settings.ImageFormat = dlg.ImageFormat;
         _settings.ScaleToDpi = dlg.ScaleToDpi;
         _settings.EditorPath = dlg.EditorPath;
+        _settings.MaxRecordingEnabled = dlg.MaxRecordingEnabled;
+        _settings.MaxRecordingMinutes = dlg.MaxRecordingMinutes;
         _settings.Save();
 
         if (dlg.RunAtStartup != StartupRegistration.IsEnabled)
