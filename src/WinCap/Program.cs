@@ -41,10 +41,12 @@ internal static class Program
 #pragma warning disable WFO5001 // Dark mode is experimental in .NET 9: gives the dialogs dark controls and title bars.
             Application.SetColorMode(SystemColorMode.Dark);
 #pragma warning restore WFO5001
+            DeskInfoRegistration.Add();
             Application.Run(new MainForm(afterUpdate));
         }
         finally
         {
+            DeskInfoRegistration.Remove();
             mutex.ReleaseMutex();
         }
     }

@@ -144,6 +144,10 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 
 모든 설정은 `%APPDATA%\WinCap\settings.json`에 자동 저장되고, 다음 실행 때 그대로 복원됩니다.
 
+### DeskInfo 연동
+
+DeskInfo가 Windows 시작 프로그램(레지스트리 `Run` 또는 시작프로그램 폴더의 바로 가기)에 등록되어 있고 꺼져 있지 않으면, WinCap은 실행할 때 `DeskInfo.exe --add-program WinCap <PID>`를, 끝날 때 `DeskInfo.exe --del-program <PID>`를 실행합니다. DeskInfo.exe는 시작 프로그램 항목에 적힌 경로를 씁니다. 등록이 없거나 실패하면 아무것도 하지 않습니다.
+
 ## 업데이트
 
 ⋯ 메뉴 › **Check for Updates...** 를 누르면 [GitHub Releases](https://github.com/stjeong/WinCap/releases)의 최신 버전을 확인합니다. 새 버전이 있으면 릴리스 노트를 보여 주고, **Download and Install**을 누르면 설치 방식에 맞게 업데이트합니다.
