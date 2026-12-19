@@ -137,6 +137,7 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 - Copy Last Capture: 마지막 캡처를 클립보드에 다시 복사(상태바 더블클릭과 같음)
 - Open Last Capture in Editor
 - Hotkey..., Settings...
+- 보기 > 테마 > Light / Dark / 기본: WinCap 창의 색 테마. "기본"(기본값)은 DeskInfo의 "다크 테마" 설정을 따릅니다. 실행할 때 DeskInfo에 현재 테마를 묻고(`sysnet.DeskInfo.GetCurrentTheme` 브로드캐스트), DeskInfo에서 설정을 바꾸면 바로 따라 바뀝니다. DeskInfo가 없으면 마지막으로 받은 테마(처음에는 Dark)를 씁니다. 영역 선택, 카운트다운, 모니터 번호처럼 화면 위에 그리는 창은 테마와 상관없이 어둡게 표시됩니다.
 - Always on Top: WinCap 창을 항상 위에 표시
 - About WinCap
 - Check for Updates...: GitHub의 최신 릴리스를 확인하고 내려받아 설치 (아래 "업데이트" 참고)

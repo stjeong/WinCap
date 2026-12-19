@@ -260,7 +260,7 @@ internal sealed class RecordingToolbar : Form
             {
                 using var fill = new SolidBrush(Theme.Accent);
                 g.FillPath(fill, path);
-                using var check = new Pen(Theme.Header, 1.8f * factor) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                using var check = new Pen(Theme.OnAccent, 1.8f * factor) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
                 g.DrawLines(check,
                 [
                     new PointF(box.Left + 3.2f * factor, box.Top + 7.2f * factor),

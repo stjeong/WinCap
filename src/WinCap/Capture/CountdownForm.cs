@@ -21,7 +21,7 @@ internal sealed class CountdownForm : Form
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = Theme.Header;
+        BackColor = Theme.OverlayBack;
         Opacity = 0.88;
 
         float scale = DeviceDpi / 96f;
@@ -61,7 +61,7 @@ internal sealed class CountdownForm : Form
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         var hint = new Rectangle(0, (int)(ClientSize.Height * 0.78), ClientSize.Width, (int)(ClientSize.Height * 0.18));
         var number = new Rectangle(0, caption.Bottom - (int)(ClientSize.Height * 0.04), ClientSize.Width, hint.Top - caption.Bottom + (int)(ClientSize.Height * 0.04));
-        TextRenderer.DrawText(g, _value.ToString(), _numberFont, number, Theme.Accent,
+        TextRenderer.DrawText(g, _value.ToString(), _numberFont, number, Theme.OverlayAccent,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         TextRenderer.DrawText(g, "Esc: cancel", _captionFont, hint, Color.FromArgb(150, 150, 150),
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

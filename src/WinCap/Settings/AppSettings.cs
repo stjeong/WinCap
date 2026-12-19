@@ -36,6 +36,15 @@ public enum VideoQuality
     Small,
 }
 
+/// <summary>Colour theme of WinCap's windows.</summary>
+public enum ThemeMode
+{
+    /// <summary>Follow DeskInfo's "다크 테마" setting (dark until DeskInfo has answered once).</summary>
+    Default,
+    Light,
+    Dark,
+}
+
 /// <summary>Screen rectangle (virtual-screen pixel coordinates) of the last capture.</summary>
 public sealed record CaptureRect(int X, int Y, int Width, int Height)
 {
@@ -122,6 +131,18 @@ public sealed class AppSettings
     // ---- Misc ----
     public bool AlwaysOnTop { get; set; }
     public CaptureRect? LastCapture { get; set; }
+    public ThemeMode ThemeMode { get; set; } = ThemeMode.Default;
+    /// <summary>The theme DeskInfo last reported, so <see cref="ThemeMode.Default"/> starts with it.</summary>
+    public bool DeskInfoDark { get; set; } = true;
+
+    /// <summary>Whether WinCap's windows are dark with the current settings.</summary>
+    [JsonIgnore]
+    public bool UseDarkTheme => ThemeMode switch
+    {
+        ThemeMode.Light => false,
+        ThemeMode.Dark => true,
+        _ => DeskInfoDark,
+    };
 
     [JsonIgnore]
     public Color BorderColorValue
@@ -204,6 +225,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(ClipboardContent)) ClipboardContent = ClipboardContent.Image;
         if (!Enum.IsDefined(VideoQuality)) VideoQuality = VideoQuality.Standard;
         if (!Enum.IsDefined(VideoCodec)) VideoCodec = VideoCodec.H264;
+        if (!Enum.IsDefined(ThemeMode)) ThemeMode = ThemeMode.Default;
         if (VideoFramesPerSecond is not (30 or 60)) VideoFramesPerSecond = 60;
         DelaySeconds = Math.Clamp(DelaySeconds, MinDelay, MaxDelay);
         MaxRecordingMinutes = Math.Clamp(MaxRecordingMinutes, MinMaxRecording, MaxMaxRecording);

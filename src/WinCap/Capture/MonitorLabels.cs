@@ -69,7 +69,7 @@ internal sealed class MonitorLabels : IDisposable
             ShowInTaskbar = false;
             TopMost = true;
             DoubleBuffered = true;
-            BackColor = Theme.Header;
+            BackColor = Theme.OverlayBack;
             Opacity = 0.92; // layered, so WS_EX_TRANSPARENT makes it click-through
 
             _dpi = ScreenCapture.GetDpiForArea(monitor.Bounds);
@@ -128,7 +128,7 @@ internal sealed class MonitorLabels : IDisposable
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            Color color = _chosen ? Theme.Accent : Theme.TextMuted;
+            Color color = _chosen ? Theme.OverlayAccent : Theme.OverlayMuted;
             int line = Scale(4);
             using (var pen = new Pen(color, line))
                 e.Graphics.DrawRectangle(pen, line / 2, line / 2, Width - line, Height - line);

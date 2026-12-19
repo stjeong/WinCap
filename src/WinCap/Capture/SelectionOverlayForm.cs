@@ -89,7 +89,7 @@ internal sealed class SelectionOverlayForm : Form
         _hintFont = new Font("Segoe UI", 16f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
         _showMagnifier = kind == SelectionKind.Region;
         _magCell = Math.Max(MagZoom, (int)Math.Round(MagZoom * scale));
-        _selectionPen = new Pen(Theme.Accent, Math.Max(2f, 2f * scale)) { Alignment = PenAlignment.Inset };
+        _selectionPen = new Pen(Theme.OverlayAccent, Math.Max(2f, 2f * scale)) { Alignment = PenAlignment.Inset };
     }
 
     private static Bitmap CreateDimmed(Bitmap source)
@@ -532,7 +532,7 @@ internal sealed class SelectionOverlayForm : Form
         }
 
         // Crosshair through the centre row / column.
-        using (var cross = new SolidBrush(Color.FromArgb(70, Theme.Accent)))
+        using (var cross = new SolidBrush(Color.FromArgb(70, Theme.OverlayAccent)))
         {
             g.FillRectangle(cross, zoom.X, zoom.Y + half * cell, zoom.Width, cell);
             g.FillRectangle(cross, zoom.X + half * cell, zoom.Y, cell, zoom.Height);
@@ -544,7 +544,7 @@ internal sealed class SelectionOverlayForm : Form
             var sel = new Rectangle(
                 zoom.X + (_selection.X - src.X) * cell, zoom.Y + (_selection.Y - src.Y) * cell,
                 _selection.Width * cell, _selection.Height * cell);
-            using var pen = new Pen(Theme.Accent, Math.Max(2, cell / 4)) { Alignment = PenAlignment.Inset };
+            using var pen = new Pen(Theme.OverlayAccent, Math.Max(2, cell / 4)) { Alignment = PenAlignment.Inset };
             g.DrawRectangle(pen, sel);
         }
 
@@ -557,7 +557,7 @@ internal sealed class SelectionOverlayForm : Form
         previousClip.Dispose();
 
         // Frame.
-        using (var frame = new Pen(Theme.Accent, 2) { Alignment = PenAlignment.Inset })
+        using (var frame = new Pen(Theme.OverlayAccent, 2) { Alignment = PenAlignment.Inset })
             g.DrawRectangle(frame, _magRect);
 
         // Info panel: screen coordinates + colour (or selection size while selecting).

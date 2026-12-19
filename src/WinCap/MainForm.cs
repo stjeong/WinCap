@@ -27,10 +27,13 @@ public partial class MainForm : Form
 
     public MainForm(bool afterUpdate = false)
     {
+        // The theme first: InitializeComponent copies its colours into the controls.
+        _settings = AppSettings.Load();
+        Theme.SetDark(_settings.UseDarkTheme);
         InitializeComponent();
 
-        _settings = AppSettings.Load();
         mnuMain.Renderer = new DarkMenuRenderer();
+        AddViewMenu();
         Icon = AppIcon.Create();
         UpdateLogoImage();
         lblLogo.SizeChanged += (_, _) => UpdateLogoImage(); // re-render after DPI scaling
@@ -81,6 +84,9 @@ public partial class MainForm : Form
         base.OnHandleCreated(e);
         NativeMethods.TrySetRoundedCorners(Handle);
         RegisterHotkey(showError: false);
+        // Ask DeskInfo for its theme; it answers with WM_USER_SET_CURRENT_THEME (see WndProc).
+        if (NativeMethods.WM_USER_GET_CURRENT_THEME != 0)
+            NativeMethods.PostMessage(NativeMethods.HWND_BROADCAST, NativeMethods.WM_USER_GET_CURRENT_THEME, Handle, IntPtr.Zero);
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -119,7 +125,57 @@ public partial class MainForm : Form
             BringToForeground();
             return;
         }
+        if (m.Msg == NativeMethods.WM_USER_SET_CURRENT_THEME && NativeMethods.WM_USER_SET_CURRENT_THEME != 0)
+        {
+            // DeskInfo's answer, or its broadcast after the setting changed. Used by the "기본" theme.
+            _settings.DeskInfoDark = m.WParam != IntPtr.Zero;
+            ApplyTheme();
+            return;
+        }
         base.WndProc(ref m);
+    }
+
+    // ------------------------------------------------------------------
+    //  Theme: 보기 > 테마 > Light / Dark / 기본 (follows DeskInfo)
+    // ------------------------------------------------------------------
+
+    private readonly Dictionary<ThemeMode, ToolStripMenuItem> _themeItems = [];
+
+    private void AddViewMenu()
+    {
+        var theme = new ToolStripMenuItem("테마");
+        foreach (var (mode, text) in new[] { (ThemeMode.Light, "Light"), (ThemeMode.Dark, "Dark"), (ThemeMode.Default, "기본") })
+        {
+            var item = new ToolStripMenuItem(text) { Checked = _settings.ThemeMode == mode };
+            item.Click += (_, _) => SetThemeMode(mode);
+            _themeItems[mode] = item;
+            theme.DropDownItems.Add(item);
+        }
+        var view = new ToolStripMenuItem("보기");
+        view.DropDownItems.Add(theme);
+        // Sub menus get the same renderer as the main menu.
+        view.DropDown.Renderer = theme.DropDown.Renderer = mnuMain.Renderer;
+        mnuMain.Items.Insert(mnuMain.Items.IndexOf(mnuViewAlwaysOnTop), view);
+    }
+
+    private void SetThemeMode(ThemeMode mode)
+    {
+        _settings.ThemeMode = mode;
+        foreach (var (m, item) in _themeItems) item.Checked = m == mode;
+        _settings.Save();
+        ApplyTheme();
+    }
+
+    /// <summary>Switches the palette if the settings ask for the other one, and recolours the open windows.</summary>
+    private void ApplyTheme()
+    {
+        bool wasDark = Theme.IsDark;
+        if (!Theme.SetDark(_settings.UseDarkTheme)) return;
+        foreach (Form form in Application.OpenForms.Cast<Form>().ToList())
+        {
+            // Overlays drawn over the screen keep their dark colours.
+            if (form is MainForm or DialogBase or RecordingToolbar) Theme.Recolor(form, wasDark);
+        }
     }
 
     /// <summary>WinCap was started again: show this instance instead.</summary>

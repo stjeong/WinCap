@@ -137,6 +137,12 @@ internal static class NativeMethods
     /// <summary>Registered message broadcast by a second WinCap start.</summary>
     public static readonly int WM_WINCAP_SHOW = RegisterWindowMessage("WinCap.ShowMainWindow");
 
+    // ---- DeskInfo's "다크 테마" setting (D:\Tools\DeskInfo, MainForm.ThemeMessages.cs) ----
+    /// <summary>Broadcast with wParam = the asking window; DeskInfo answers with <see cref="WM_USER_SET_CURRENT_THEME"/>.</summary>
+    public static readonly int WM_USER_GET_CURRENT_THEME = RegisterWindowMessage("sysnet.DeskInfo.GetCurrentTheme");
+    /// <summary>wParam 1 = dark, 0 = light. Also broadcast by DeskInfo whenever the setting changes.</summary>
+    public static readonly int WM_USER_SET_CURRENT_THEME = RegisterWindowMessage("sysnet.DeskInfo.SetCurrentTheme");
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegisterWindowMessage(string lpString);
 
