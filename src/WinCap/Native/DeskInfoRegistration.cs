@@ -1,117 +1,80 @@
-using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 
 namespace WinCap.Native;
 
 /// <summary>
-/// Lists WinCap under DeskInfo's "Programs" while it runs, when DeskInfo has a Start menu shortcut:
-/// <c>DeskInfo.exe --add-program WinCap PID</c> on start and <c>DeskInfo.exe --del-program PID</c> on exit.
-/// DeskInfo.exe is the shortcut's target. Without such a shortcut, or on any failure, nothing happens.
+/// Lists WinCap under DeskInfo's "Programs" while it runs, by sending WM_COPYDATA to the DeskInfo window
+/// (D:\Tools\DeskInfo, MainForm.CopyData.cs). The window handle comes in the lParam of DeskInfo's
+/// WM_USER_SET_CURRENT_THEME, its answer to the WM_USER_GET_CURRENT_THEME that WinCap broadcasts on start.
 /// </summary>
 internal static class DeskInfoRegistration
 {
-    private const string ExeName = "DeskInfo.exe";
+    // COPYDATASTRUCT.dwData values defined by DeskInfo; lpData is UTF-8 JSON.
+    private const int CMD_ADD_PROGRAM = 1; // { "name": "WinCap", "pid": PID }
+    private const int CMD_DEL_PROGRAM = 2; // { "pid": PID }
 
-    private static string? _exe; // set once the add command was started
+    private const int WM_COPYDATA = 0x004A;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+    private const uint TimeoutMs = 2000;
 
-    /// <summary>Runs in the background so the shortcut lookup doesn't delay the start.</summary>
-    public static void Add() => Task.Run(() =>
+    /// <summary>The DeskInfo window WinCap is listed in, or zero.</summary>
+    private static IntPtr _addedTo;
+
+    /// <summary>Lists WinCap in the DeskInfo window <paramref name="deskInfo"/>, unless it already is.</summary>
+    public static void Add(IntPtr deskInfo, IntPtr sender)
     {
-        string? exe = FindStartMenuExe();
-        if (exe != null && Run(exe, false, "--add-program", "WinCap", Environment.ProcessId.ToString()))
-            Volatile.Write(ref _exe, exe);
-    });
-
-    /// <summary>Called on exit; waits briefly so the command reaches DeskInfo before this process ends.</summary>
-    public static void Remove()
-    {
-        string? exe = Interlocked.Exchange(ref _exe, null);
-        if (exe != null) Run(exe, true, "--del-program", Environment.ProcessId.ToString());
+        if (deskInfo == IntPtr.Zero || deskInfo == _addedTo) return;
+        if (Send(deskInfo, sender, CMD_ADD_PROGRAM, new { name = "WinCap", pid = Environment.ProcessId }))
+            _addedTo = deskInfo;
     }
 
-    private static bool Run(string exe, bool wait, params string[] arguments)
+    /// <summary>Called on exit: removes WinCap from the DeskInfo window it was listed in.</summary>
+    public static void Remove(IntPtr sender)
     {
+        IntPtr deskInfo = _addedTo;
+        _addedTo = IntPtr.Zero;
+        if (deskInfo != IntPtr.Zero && IsWindow(deskInfo))
+            Send(deskInfo, sender, CMD_DEL_PROGRAM, new { pid = Environment.ProcessId });
+    }
+
+    /// <summary>True when DeskInfo answered 1 (done).</summary>
+    private static bool Send(IntPtr deskInfo, IntPtr sender, int command, object payload)
+    {
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(payload);
+        IntPtr buffer = Marshal.AllocHGlobal(json.Length);
         try
         {
-            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
-            foreach (string a in arguments) psi.ArgumentList.Add(a);
-            using Process? p = Process.Start(psi);
-            if (p == null) return false;
-            if (wait) p.WaitForExit(3000);
-            return true;
+            Marshal.Copy(json, 0, buffer, json.Length);
+            var data = new COPYDATASTRUCT { dwData = command, cbData = json.Length, lpData = buffer };
+            // Sent, not posted: the data is only valid during the call. The timeout keeps a hung DeskInfo from blocking WinCap.
+            IntPtr ok = SendMessageTimeout(deskInfo, WM_COPYDATA, sender, ref data, SMTO_ABORTIFHUNG, TimeoutMs, out IntPtr result);
+            return ok != IntPtr.Zero && result == 1;
         }
         catch
         {
             return false;
         }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
-    /// <summary>
-    /// The DeskInfo.exe a Start menu shortcut points to, from the user's or the all-users Start menu, subfolders included.
-    /// The Startup folder (programs run at sign-in) is not part of the Start menu here.
-    /// Shortcuts named like DeskInfo are checked first, so usually only a few are resolved.
-    /// </summary>
-    internal static string? FindStartMenuExe()
+    [StructLayout(LayoutKind.Sequential)]
+    private struct COPYDATASTRUCT
     {
-        try
-        {
-            var shortcuts = new List<string>();
-            foreach (var (menu, startup) in new[]
-            {
-                (Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.Startup),
-                (Environment.SpecialFolder.CommonStartMenu, Environment.SpecialFolder.CommonStartup),
-            })
-            {
-                string dir = Environment.GetFolderPath(menu);
-                if (dir.Length == 0 || !Directory.Exists(dir)) continue;
-                string startupDir = Path.TrimEndingDirectorySeparator(Environment.GetFolderPath(startup));
-                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-                shortcuts.AddRange(Directory.EnumerateFiles(dir, "*.lnk", options)
-                    .Where(f => startupDir.Length == 0 ||
-                                !Path.GetDirectoryName(f)!.StartsWith(startupDir, StringComparison.OrdinalIgnoreCase)));
-            }
-
-            Type? type = Type.GetTypeFromProgID("WScript.Shell");
-            if (type == null) return null;
-            dynamic? shell = Activator.CreateInstance(type);
-            if (shell == null) return null;
-            try
-            {
-                var byName = shortcuts.Where(f => Path.GetFileName(f).Contains("DeskInfo", StringComparison.OrdinalIgnoreCase));
-                foreach (string lnk in byName.Concat(shortcuts.Except(byName)))
-                {
-                    string? exe = ExeOf(Target(shell, lnk));
-                    if (exe != null) return exe;
-                }
-            }
-            finally
-            {
-                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
-            }
-        }
-        catch
-        {
-            // no access or a broken shortcut: treat as not registered
-        }
-        return null;
+        public IntPtr dwData;
+        public int cbData;
+        public IntPtr lpData;
     }
 
-    private static string? Target(dynamic shell, string lnk)
-    {
-        try
-        {
-            return (string)shell.CreateShortcut(lnk).TargetPath;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr hWnd, int msg, IntPtr wParam, ref COPYDATASTRUCT lParam,
+        uint flags, uint timeout, out IntPtr result);
 
-    /// <summary>The path if it is an existing DeskInfo.exe.</summary>
-    internal static string? ExeOf(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
-        return Path.GetFileName(path).Equals(ExeName, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? path : null;
-    }
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hWnd);
 }

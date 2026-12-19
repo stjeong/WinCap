@@ -130,6 +130,12 @@ public partial class MainForm : Form
             // DeskInfo's answer, or its broadcast after the setting changed. Used by the "기본" theme.
             _settings.DeskInfoDark = m.WParam != IntPtr.Zero;
             ApplyTheme();
+            // lParam is the DeskInfo window: list WinCap in its "Programs" (WM_COPYDATA).
+            if (m.LParam != IntPtr.Zero)
+            {
+                _deskInfoWindow = m.LParam;
+                DeskInfoRegistration.Add(_deskInfoWindow, Handle);
+            }
             return;
         }
         base.WndProc(ref m);
@@ -140,6 +146,9 @@ public partial class MainForm : Form
     // ------------------------------------------------------------------
 
     private readonly Dictionary<ThemeMode, ToolStripMenuItem> _themeItems = [];
+
+    /// <summary>DeskInfo's window, from the lParam of its last WM_USER_SET_CURRENT_THEME; zero until then.</summary>
+    private IntPtr _deskInfoWindow;
 
     private void AddViewMenu()
     {
@@ -1244,6 +1253,7 @@ public partial class MainForm : Form
         _updateLifetime.Cancel();
         _updateLifetime.Dispose();
         _monitorLabels.Dispose();
+        DeskInfoRegistration.Remove(Handle); // CMD_DEL_PROGRAM to the DeskInfo window it was added to
         base.OnFormClosed(e);
     }
 
