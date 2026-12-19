@@ -146,7 +146,7 @@ Capture 버튼 아래의 **Add Hotkey**를 눌러 단축키를 정합니다(처�
 
 ### DeskInfo 연동
 
-DeskInfo가 Windows 시작 프로그램(레지스트리 `Run` 또는 시작프로그램 폴더의 바로 가기)에 등록되어 있고 꺼져 있지 않으면, WinCap은 실행할 때 `DeskInfo.exe --add-program WinCap <PID>`를, 끝날 때 `DeskInfo.exe --del-program <PID>`를 실행합니다. DeskInfo.exe는 시작 프로그램 항목에 적힌 경로를 씁니다. 등록이 없거나 실패하면 아무것도 하지 않습니다.
+DeskInfo가 시작 메뉴에 등록되어 있으면(사용자 또는 모든 사용자 시작 메뉴의 바로 가기, 하위 폴더 포함), WinCap은 실행할 때 `DeskInfo.exe --add-program WinCap <PID>`를, 끝날 때 `DeskInfo.exe --del-program <PID>`를 실행합니다. DeskInfo.exe는 바로 가기가 가리키는 경로를 씁니다. 바로 가기가 없거나 실패하면 아무것도 하지 않습니다.
 
 ## 업데이트
 

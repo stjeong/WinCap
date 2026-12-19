@@ -1,25 +1,22 @@
 using System.Diagnostics;
-using Microsoft.Win32;
 
 namespace WinCap.Native;
 
 /// <summary>
-/// Lists WinCap under DeskInfo's "Programs" while it runs, when DeskInfo is one of the Windows startup programs:
+/// Lists WinCap under DeskInfo's "Programs" while it runs, when DeskInfo has a Start menu shortcut:
 /// <c>DeskInfo.exe --add-program WinCap PID</c> on start and <c>DeskInfo.exe --del-program PID</c> on exit.
-/// DeskInfo.exe is the one the startup entry runs. Without such an entry, or on any failure, nothing happens.
+/// DeskInfo.exe is the shortcut's target. Without such a shortcut, or on any failure, nothing happens.
 /// </summary>
 internal static class DeskInfoRegistration
 {
     private const string ExeName = "DeskInfo.exe";
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
 
     private static string? _exe; // set once the add command was started
 
-    /// <summary>Runs in the background so a slow registry or shortcut lookup doesn't delay the start.</summary>
+    /// <summary>Runs in the background so the shortcut lookup doesn't delay the start.</summary>
     public static void Add() => Task.Run(() =>
     {
-        string? exe = FindStartupExe();
+        string? exe = FindStartMenuExe();
         if (exe != null && Run(exe, false, "--add-program", "WinCap", Environment.ProcessId.ToString()))
             Volatile.Write(ref _exe, exe);
     });
@@ -49,98 +46,72 @@ internal static class DeskInfoRegistration
     }
 
     /// <summary>
-    /// The DeskInfo.exe of an enabled startup entry: a Run value (current user or machine)
-    /// or a shortcut in a Startup folder. Entries turned off in Task Manager's Startup apps are skipped.
+    /// The DeskInfo.exe a Start menu shortcut points to, from the user's or the all-users Start menu, subfolders included.
+    /// The Startup folder (programs run at sign-in) is not part of the Start menu here.
+    /// Shortcuts named like DeskInfo are checked first, so usually only a few are resolved.
     /// </summary>
-    internal static string? FindStartupExe()
+    internal static string? FindStartMenuExe()
     {
         try
         {
-            foreach (var (hive, view) in new[]
+            var shortcuts = new List<string>();
+            foreach (var (menu, startup) in new[]
             {
-                (RegistryHive.CurrentUser, RegistryView.Default),
-                (RegistryHive.LocalMachine, RegistryView.Registry64),
-                (RegistryHive.LocalMachine, RegistryView.Registry32),
+                (Environment.SpecialFolder.StartMenu, Environment.SpecialFolder.Startup),
+                (Environment.SpecialFolder.CommonStartMenu, Environment.SpecialFolder.CommonStartup),
             })
             {
-                using RegistryKey root = RegistryKey.OpenBaseKey(hive, view);
-                using RegistryKey? run = root.OpenSubKey(RunKey);
-                if (run == null) continue;
-                foreach (string name in run.GetValueNames())
-                {
-                    string? exe = ExeOf(run.GetValue(name) as string);
-                    if (exe != null && IsEnabled(root, view == RegistryView.Registry32 ? "Run32" : "Run", name)) return exe;
-                }
+                string dir = Environment.GetFolderPath(menu);
+                if (dir.Length == 0 || !Directory.Exists(dir)) continue;
+                string startupDir = Path.TrimEndingDirectorySeparator(Environment.GetFolderPath(startup));
+                var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+                shortcuts.AddRange(Directory.EnumerateFiles(dir, "*.lnk", options)
+                    .Where(f => startupDir.Length == 0 ||
+                                !Path.GetDirectoryName(f)!.StartsWith(startupDir, StringComparison.OrdinalIgnoreCase)));
             }
 
-            foreach (var (folder, hive) in new[]
+            Type? type = Type.GetTypeFromProgID("WScript.Shell");
+            if (type == null) return null;
+            dynamic? shell = Activator.CreateInstance(type);
+            if (shell == null) return null;
+            try
             {
-                (Environment.SpecialFolder.Startup, RegistryHive.CurrentUser),
-                (Environment.SpecialFolder.CommonStartup, RegistryHive.LocalMachine),
-            })
-            {
-                string dir = Environment.GetFolderPath(folder);
-                if (dir.Length == 0 || !Directory.Exists(dir)) continue;
-                using RegistryKey root = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
-                foreach (string file in Directory.EnumerateFiles(dir))
+                var byName = shortcuts.Where(f => Path.GetFileName(f).Contains("DeskInfo", StringComparison.OrdinalIgnoreCase));
+                foreach (string lnk in byName.Concat(shortcuts.Except(byName)))
                 {
-                    string? exe = Path.GetExtension(file).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
-                        ? ExeOf(ShortcutTarget(file))
-                        : ExeOf(file);
-                    if (exe != null && IsEnabled(root, "StartupFolder", Path.GetFileName(file))) return exe;
+                    string? exe = ExeOf(Target(shell, lnk));
+                    if (exe != null) return exe;
                 }
+            }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
             }
         }
         catch
         {
-            // no access or a broken entry: treat as not registered
+            // no access or a broken shortcut: treat as not registered
         }
         return null;
     }
 
-    /// <summary>The DeskInfo.exe path at the start of a command line, if the file exists.</summary>
-    internal static string? ExeOf(string? command)
+    private static string? Target(dynamic shell, string lnk)
     {
-        if (string.IsNullOrWhiteSpace(command)) return null;
-        command = Environment.ExpandEnvironmentVariables(command.Trim());
-        string path;
-        if (command.StartsWith('"'))
-        {
-            int end = command.IndexOf('"', 1);
-            path = end > 0 ? command[1..end] : command[1..];
-        }
-        else
-        {
-            int end = command.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-            path = end >= 0 ? command[..(end + 4)] : command;
-        }
-        return Path.GetFileName(path).Equals(ExeName, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? path : null;
-    }
-
-    /// <summary>
-    /// Task Manager keeps the on/off state in StartupApproved: an odd first byte means turned off.
-    /// No value means on.
-    /// </summary>
-    private static bool IsEnabled(RegistryKey root, string approvedSubKey, string name)
-    {
-        using RegistryKey? key = root.OpenSubKey(ApprovedKey + approvedSubKey);
-        return key?.GetValue(name) is not byte[] { Length: > 0 } state || (state[0] & 1) == 0;
-    }
-
-    private static string? ShortcutTarget(string lnk)
-    {
-        Type? type = Type.GetTypeFromProgID("WScript.Shell");
-        if (type == null) return null;
-        dynamic? shell = Activator.CreateInstance(type);
-        if (shell == null) return null;
         try
         {
-            dynamic link = shell.CreateShortcut(lnk);
-            return (string)link.TargetPath;
+            return (string)shell.CreateShortcut(lnk).TargetPath;
         }
-        finally
+        catch
         {
-            System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
+            return null;
         }
+    }
+
+    /// <summary>The path if it is an existing DeskInfo.exe.</summary>
+    internal static string? ExeOf(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        return Path.GetFileName(path).Equals(ExeName, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? path : null;
     }
 }
